@@ -149,7 +149,7 @@ foreach ($dir in $(if ($NoShortcut) { @() } else { @($desktop, $startMenu) })) {
     $lnk.Description = "Jarvis - Offline Edge AI Campus Assistant"
     $lnk.Save()
 }
-Info "created Jarvis.lnk on the Desktop and in the Start menu"
+if ($NoShortcut) { Info "skipped (-NoShortcut)" } else { Info "created Jarvis.lnk on the Desktop and in the Start menu" }
 
 Write-Host "`nJarvis is installed. Open it with the Jarvis icon (first start takes ~30 s)." -ForegroundColor Green
 if (-not $NoLaunch) { Start-Process (Join-Path $env:WINDIR "System32\wscript.exe") "`"$(Join-Path $InstallDir 'launcher\Jarvis.vbs')`"" }
