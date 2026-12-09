@@ -3,23 +3,69 @@
 
 ![Edge AI Avatar System Architecture](./assets/architecture_banner.png)
 
-## Install on any Windows PC (one command)
+## 🚀 Download & Run Locally (New Users)
 
-Open **PowerShell** and run:
+### What you need
+* A Windows 10 / 11 PC with **8 GB RAM** or more (an NVIDIA GPU is optional; it makes answers faster)
+* About **4 GB** of free disk space
+* Internet **only during setup** (about 3 GB of downloads). After that, Jarvis runs fully offline.
+* A microphone and speakers for voice, or just type your questions
+
+### Option 1: Easy install (recommended)
+
+1. Open the **Start menu**, type `PowerShell`, and open **Windows PowerShell**.
+2. Copy this line, paste it into PowerShell, and press **Enter**:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/B0lll0/edge-ai-campus-assistant/main/install.ps1 | iex
+   ```
+
+   *(Or click **Code → Download ZIP** above, unzip it, and double-click **`Install-Jarvis.cmd`**.)*
+3. Wait for the 7 steps to finish (about 10 to 20 minutes, depending on your internet). The installer does the following:
+   * Downloads the Jarvis app into `%USERPROFILE%\Jarvis`
+   * Installs **Python 3.12** and **Ollama** if they are missing, then the Python packages
+   * Downloads the AI models (`qwen2.5:1.5b-instruct-q4_K_M` and `nomic-embed-text`) and the offline speech tools: Whisper.cpp, and Piper voices for Arabic and English
+   * Creates a **Jarvis** icon on the Desktop and in the Start menu
+4. Double-click the **Jarvis** icon. A loading screen appears, and Jarvis opens in its own window after about 30 seconds.
+5. Allow the **microphone** when asked. Then say **"Jarvis"** or tap **Speak**, and ask in Arabic or English.
+
+To **update** later, run the same command again. Models you already downloaded are kept.
+To **close** Jarvis, close its window; everything it started stops too.
+
+### Option 2: Manual setup (for developers)
 
 ```powershell
-irm https://raw.githubusercontent.com/B0lll0/edge-ai-campus-assistant/main/install.ps1 | iex
+# 1. Download the code
+git clone https://github.com/B0lll0/edge-ai-campus-assistant.git
+cd edge-ai-campus-assistant\University-Agent
+
+# 2. Python environment (Python 3.10 - 3.14)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# 3. AI models (install Ollama first: https://ollama.com/download)
+ollama pull nomic-embed-text
+ollama pull qwen2.5:1.5b-instruct-q4_K_M
+
+# 4. Offline speech tools (Whisper.cpp + Piper voices, one time)
+powershell -ExecutionPolicy Bypass -File scripts\setup_offline_speech.ps1
+
+# 5. Run Jarvis
+python app.py
 ```
 
-Or download this repository and double-click **`Install-Jarvis.cmd`**.
+Then open **http://127.0.0.1:5050/edge** in your browser (or http://127.0.0.1:5050/ for the admin studio).
+To get the desktop icon after a manual setup, double-click `launcher\Jarvis.vbs`, or run the installer once.
 
-The installer does the following:
-1. Downloads the latest Jarvis kiosk app (`University-Agent/`) into `%USERPROFILE%\Jarvis`.
-2. Installs Python 3.12 and Ollama with `winget` if they are missing, then the Python packages.
-3. Downloads the AI models (`qwen2.5:1.5b-instruct-q4_K_M` and `nomic-embed-text`), plus the offline speech tools: Whisper.cpp, Whisper base, tiny and small (for Arabic), and the Piper Arabic and English voices.
-4. Creates a **Jarvis** icon on the Desktop and in the Start menu, and opens the app.
-
-Clicking **Jarvis** starts the local AI and the server hidden, then opens Jarvis in its own window (Edge app mode, no browser tabs). Closing the window stops everything it started. The install needs about 3 GB of downloads; after that, Jarvis runs **fully offline**. Run the installer again to update; models already downloaded are kept.
+### Troubleshooting
+| Problem | Fix |
+|---|---|
+| `irm` is blocked or the script will not run | Use **Option 1** with the downloaded ZIP and `Install-Jarvis.cmd` |
+| "Unable to connect" in the browser | The server is still starting. Wait about 30 s and refresh (the Jarvis icon waits for you) |
+| Jarvis answers but does not speak | Check that **Mute** is off and the speakers are on; re-run the installer to restore the voices |
+| No microphone | Allow the microphone in the Jarvis window, or type the question instead |
+| `winget` not found | Install Python from https://www.python.org/downloads/ and Ollama from https://ollama.com/download, then run the installer again |
 
 ---
 
@@ -75,7 +121,7 @@ Unlike cloud-based chatbots, all AI inference runs locally on edge hardware (**R
 * ``campus_assistant/ingest_data.py`` — Recursive PDF/JSON/CSV/TXT chunker and ``nomic-embed-text`` indexer
 * ``campus_assistant/Modelfile.txt`` — Custom ``campus-assistant`` guardrail & bilingual system prompt
 
-### Run Locally
+### Run the original `campus_assistant` prototype (older, API only)
 ````bash
 cd campus_assistant
 pip install ollama chromadb flask pypdf requests
@@ -84,4 +130,4 @@ ollama pull qwen2.5:1.5b-instruct-q4_K_M
 ollama create campus-assistant -f Modelfile.txt
 python ingest_data.py
 python llm_server.py
-
+````
