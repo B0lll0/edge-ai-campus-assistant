@@ -83,8 +83,8 @@ def speak_wav16k(text: str) -> bytes:
 
     lang = "ar" if is_ar(text) else "en"
     if lang not in _voices:
-        name = "ar_JO-kareem-medium.onnx" if lang == "ar" else "en_US-lessac-medium.onnx"
-        _voices[lang] = PiperVoice.load(str(ROOT / "tools" / "voices" / name))
+        from backend.tts_engine import _piper_voice
+        _voices[lang] = PiperVoice.load(str(_piper_voice(lang)))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         _voices[lang].synthesize_wav(text, wf, syn_config=SynthesisConfig(length_scale=1.0))

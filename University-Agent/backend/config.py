@@ -30,11 +30,10 @@ EDGE_LLM = os.environ.get("EDGE_LLM", LLM_QWEN_1_5B)
 # ---------------------------------------------------------------- Speech (offline)
 TOOLS_DIR = Path(os.environ.get("EDGE_TOOLS_DIR", BASE_DIR / "tools"))
 WHISPER_BIN_DIR = TOOLS_DIR / "whisper"
-WHISPER_MODEL = Path(os.environ.get("WHISPER_MODEL", TOOLS_DIR / "models" / "ggml-base.bin"))
+WHISPER_MODEL = Path(os.environ.get("WHISPER_MODEL", TOOLS_DIR / "models" / "ggml-small-q8_0.bin"))
 PIPER_DIR = TOOLS_DIR / "piper"
 PIPER_VOICES = {
-    "en": TOOLS_DIR / "voices" / "en_US-lessac-medium.onnx",
-    "ar": TOOLS_DIR / "voices" / "ar_JO-kareem-medium.onnx",
+    "en": TOOLS_DIR / "voices" / "en_US-ryan-medium.onnx",
 }
 
 # ---------------------------------------------------------------- Optional ESP32-S3 kiosk network

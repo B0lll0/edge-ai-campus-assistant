@@ -1,0 +1,33 @@
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Local binary ChromaDB vector store (auto-rebuilt from data/dataset_store.json on startup)
+data/chroma_db/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Offline speech binaries and models (downloaded by scripts/setup_offline_speech.ps1 / deploy_raspberry_pi.sh)
+tools/
+_downloads/
+
+# Launcher run-time data (private Edge profile, logs)
+launcher/edge-profile/
+launcher/logs/
+
+# Local dataset backups
+data/dataset_store.backup-*.json
+data/dataset_store.before-*.json
+
+# Arabic voice auditions & quarantined clips (clean recorded answer clips in data/voice_ar/ ARE shipped)
+data/voice_ar/samples/
+data/voice_ar/_bad_clips/

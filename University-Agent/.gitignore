@@ -27,3 +27,7 @@ launcher/logs/
 # Local dataset backups
 data/dataset_store.backup-*.json
 data/dataset_store.before-*.json
+
+# Arabic voice auditions & quarantined clips (clean recorded answer clips in data/voice_ar/ ARE shipped)
+data/voice_ar/samples/
+data/voice_ar/_bad_clips/

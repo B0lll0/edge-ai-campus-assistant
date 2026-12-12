@@ -503,6 +503,7 @@ def api_ask() -> tuple[Response, int]:
     ollama_model = clean_text(str(body.get("ollama_model", "")))
     entry_gate = clean_text(str(body.get("entry_gate", "")))
     pending_target = clean_text(str(body.get("pending_target", "")))
+    ui_lang = clean_text(str(body.get("lang", "")))
     store = load_store()
     result = query_local_rag(
         question=question,
@@ -514,6 +515,7 @@ def api_ask() -> tuple[Response, int]:
         entry_gate=entry_gate,
         pending_target=pending_target,
         rag_engine=RAG_ENGINE,
+        ui_lang=ui_lang,
     )
     mqtt_bridge.publish_answer(question, result)
     return jsonify(result), 200
@@ -535,6 +537,7 @@ def api_ask_stream() -> Response:
     ollama_model = clean_text(str(body.get("ollama_model", "")))
     entry_gate = clean_text(str(body.get("entry_gate", "")))
     pending_target = clean_text(str(body.get("pending_target", "")))
+    ui_lang = clean_text(str(body.get("lang", "")))
     events: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
     sent: list = []
     started = time.perf_counter()
@@ -557,6 +560,7 @@ def api_ask_stream() -> Response:
                 pending_target=pending_target,
                 rag_engine=RAG_ENGINE,
                 on_piece=_on_piece,
+                ui_lang=ui_lang,
             )
             spoken = " ".join(sent).strip()
             answer_flat = " ".join(str(result.get("answer", "")).split())

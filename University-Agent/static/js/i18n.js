@@ -448,3 +448,17 @@ window.CAMPUS_I18N = {
     ]
   }
 };
+
+/* Quick question chips: English question (data-prompt in the templates) -> [Arabic label,
+   Arabic question]. Each Arabic question was checked to get the same prepared answer. */
+window.CAMPUS_CHIPS_AR = {
+  'What are the faculties MSA University has?': ['كليات الجامعة', 'ايه هي كليات الجامعة؟'],
+  'What are the tuition fees for each faculty?': ['المصروفات الدراسية', 'مصاريف الكليات كام؟'],
+  'How much is the university bus?': ['اشتراك الأتوبيس', 'اشتراك الاتوبيس بكام؟'],
+  'What restaurants are in the food court?': ['الفود كورت', 'ايه المطاعم اللي في الفود كورت؟'],
+  'What papers do I need to apply to MSA?': ['أوراق التقديم', 'ايه الاوراق المطلوبة للتقديم؟'],
+  'Where do I submit my admission papers?': ['أقدّم الأوراق فين', 'فين مكتب القبول؟'],
+  'What is the attendance rule and GPA probation policy at MSA University?': ['الحضور والمعدل', 'ايه قواعد الحضور والمعدل التراكمي في الجامعة؟'],
+  // No Arabic text about the campus architecture in the knowledge base yet: ask in English.
+  'What is the architectural design and campus layout of MSA University in 6th of October?': ['عمارة الحرم الجامعي', null],
+};

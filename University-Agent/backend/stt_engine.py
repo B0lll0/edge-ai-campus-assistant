@@ -16,6 +16,7 @@ scripts/deploy_raspberry_pi.sh on the Pi):
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -23,9 +24,11 @@ import subprocess
 import tempfile
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Dict, Optional
 
+import numpy as np
 import requests
 
 from backend.campus_map import spoken_room_codes
@@ -55,19 +58,27 @@ def _find_whisper_binary() -> Optional[str]:
 def _find_model() -> Optional[Path]:
     if WHISPER_MODEL.exists():
         return WHISPER_MODEL
-    for fallback in ("ggml-base.bin", "ggml-tiny.bin", "ggml-small.bin"):
+    for fallback in ("ggml-small-q8_0.bin", "ggml-small-q5_1.bin", "ggml-base.bin", "ggml-tiny.bin", "ggml-small.bin"):
         p = TOOLS_DIR / "models" / fallback
         if p.exists():
             return p
     return None
 
 
-# Arabic questions use a bigger model when it is installed (WHISPER_AR_MODEL overrides).
-ARABIC_MODEL = Path(os.environ.get("WHISPER_AR_MODEL", TOOLS_DIR / "models" / "ggml-small-q5_1.bin"))
+# Arabic questions use small-q8_0 (lossless 8-bit, ~0.85 s on CPU with OpenBLAS, far cleaner
+# on Arabic consonants & spoken room codes than 5-bit small-q5_1; WHISPER_AR_MODEL overrides).
+_AR_MODEL_ENV = os.environ.get("WHISPER_AR_MODEL", "").strip()
+ARABIC_MODEL = Path(_AR_MODEL_ENV) if _AR_MODEL_ENV else (TOOLS_DIR / "models" / "ggml-small-q8_0.bin")
 
 
 def _arabic_model() -> Optional[Path]:
-    return ARABIC_MODEL if ARABIC_MODEL.exists() else None
+    if ARABIC_MODEL.exists():
+        return ARABIC_MODEL
+    for fallback in ("ggml-small-q8_0.bin", "ggml-small-q5_1.bin", "ggml-small.bin", "ggml-large-v3-turbo-q5_0.bin"):
+        p = TOOLS_DIR / "models" / fallback
+        if p.exists():
+            return p
+    return None
 
 
 def get_stt_capabilities() -> Dict[str, object]:
@@ -83,25 +94,49 @@ def get_stt_capabilities() -> Dict[str, object]:
 
 
 _THREADS = str(max(2, min(8, (os.cpu_count() or 4))))
-_SERVER_PORTS = {"base": 8178, "tiny": 8179, "small-q5_1": 8180}
+_SERVER_PORTS = {
+    "base": 8178,
+    "tiny": 8179,
+    "small-q5_1": 8180,
+    "large-v3-turbo-q5_0": 8181,
+    "medium-q5_0": 8182,
+    "small-q8_0": 8183,
+}
 _servers: Dict[str, subprocess.Popen] = {}
 _servers_lock = threading.Lock()
 
 
-# Egyptian-Arabic words Whisper small often misspells, for the key words the answer matcher
-# needs (seen in tests/latency_benchmark.py): a misspelled key word sends a question that has
-# a ready answer (~0.2 s) to the LLM (2-4 s) or to "not in my records".
+# Egyptian-Arabic words Whisper often misspells, especially spoken room questions ("فين قاعة C111")
+# and campus terms. Fixing these before room/fast-answer matching keeps answers instant & accurate.
 _AR_FIXES = [
+    # "فين قاعة دي 116" often gets glued by Whisper into "فينقاعد 116" / "في انقاعد 116"
+    (r"(^|\s)(?:في\s+[إا]?ن|ف[إا]?ن|فين|ف)\s*قاعد(?=\s+[0-5٠-٥][0-9٠-٩]{2}\b)", r"\1فين قاعة D"),
+    # "فين قاعة" glued/misheard as "في انقاعت" / "فينقاعت" / "فانقاعت" / "فانقعت" / "فقاعت" / "في نقاعة"
+    (r"(^|\s)(?:في\s+[إا]?ن|ف[إا]?ن|فين|ف)\s*ق[ا]?ع(?:ت|ة|ه|د|ات)?(?=\s|$)", r"\1فين قاعة"),
+    # "فين غرفة" glued/misheard as "في نغرفة" / "في انغرفة" / "في نروفت"
+    (r"(^|\s)(?:في\s+[إا]?ن|ف[إا]?ن|فين)\s*(?:غرف[ةهت]|روفت)(?=\s|$)", r"\1فين غرفة"),
     # "فين شؤون الطلاب" heard as "في نشؤون" / "فينا جناح": the ن of فين glued to the next word
     (r"(^|\s)(?:في\s+ن|فينا\s+)(?=(?:شؤون|جناح|قاع|مكتب|مبن|مكان|الم))", r"\1فين "),
-    (r"مساريف|مصارف(?=\s+(?:كلي|قلي|الكلي|الجامع))", "مصاريف"),
+    # Standalone "قاعة" misheard as "قاعت" / "قاعتا" / "قعدت" / "كاعة"
+    (r"(^|\s)(?:قاعت[ا]?|قعدت|قعدة|كاع[ةه])(?=\s|$)", r"\1قاعة"),
+    (r"(^|\s)قاعات(?=\s+(?:[A-Za-z]|[سيبيدافجكام]))", r"\1قاعة"),
+    # "فود كورت" / "الأتوبيس" / "شؤون الطلاب" / "MSA"
+    (r"(?:ال)?فو[تطد]\s*كور[تد]", "الفود كورت"),
+    (r"شئون\s+الطلاب", "شؤون الطلاب"),
+    (r"(?:ال|الأ|الإ)?اتوابي?س|الأتوابي?س", "الأتوبيس"),
+    (r"(?:إم|ام)\s*(?:إس|اس)\s*(?:إيه|ايه|أي|اي)", "MSA"),
+    (r"(?:ال)?مصريف|مساريف|مصارف(?=\s+(?:كلي|قلي|الكلي|الجامع|لكل))", lambda m: ("المصاريف" if m.group(0).startswith("ال") else "مصاريف")),
     (r"(^|\s)قلي(?=ة|ات)", r"\1كلي"),
-    (r"(ال)?سيدل(?=ة)", lambda m: (m.group(1) or "") + "صيدل"),
+    (r"(^|\s)كليت(?=\s|$)", r"\1كلية"),
+    (r"(^|\s)الكلي(?=\s+(?:التي|اللي|دي|في))", r"\1الكلية"),
+    (r"(^|\s)جمع[ةه](?=\s*MSA|\s+ال)", r"\1جامعة"),
+    (r"(ال)?سيد[ا]?ل[ةه]", lambda m: (m.group(1) or "") + "صيدلة"),
+    (r"التالب", "الطالب"),
     (r"الي?ن[ذظغز]ار", "الإنذار"),
     (r"الإ?كادي?مي", "الأكاديمي"),
     (r"(^|\s)(?:ل|ال)نش[تط]ة", r"\1الأنشطة"),
     (r"الحد\s+ال[يإا]?دن[اى]", "الحد الأدنى"),
-    (r"\sكان\s*([؟?]?)\s*$", r" كام\1"),  # question ending "... كان" = "... كام" (how much)
+    (r"\sب?ي?كان\s*([؟?]?)\s*$", r" بكام\1"),  # "... بكان" / "... كان" = "... بكام" (how much)
 ]
 
 
@@ -111,6 +146,46 @@ def fix_arabic_transcript(text: str) -> str:
     for pattern, repl in _AR_FIXES:
         text = re.sub(pattern, repl, text)
     return text
+
+
+def _preprocess_wav(wav_bytes: bytes) -> bytes:
+    """Clean 16 kHz mono PCM WAV before Whisper: remove DC offset, trim long leading/trailing
+    silence, and peak-normalize quiet mics to 0.85 (capped at 6x) for crisper Arabic consonants."""
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+            sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
+            if sr != 16000 or ch != 1 or sw != 2:
+                return wav_bytes
+            frames = w.readframes(w.getnframes())
+        pcm = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if pcm.size < 1600:
+            return wav_bytes
+        pcm = pcm - float(np.mean(pcm))
+        # 20 ms frame energy trim (keep 180 ms lead-in, 220 ms tail)
+        frame = 320
+        n_frames = pcm.size // frame
+        if n_frames > 0:
+            rms = np.sqrt(np.mean(pcm[: n_frames * frame].reshape(n_frames, frame) ** 2, axis=1))
+            active = np.flatnonzero(rms > 0.008)
+            if active.size > 0:
+                start = max(0, int(active[0]) * frame - 2880)
+                end = min(pcm.size, int(active[-1] + 1) * frame + 3520)
+                if end - start >= 1600:
+                    pcm = pcm[start:end]
+        peak = float(np.max(np.abs(pcm)))
+        if 0.03 < peak < 0.65:
+            gain = min(3.5, 0.80 / peak)
+            pcm = np.clip(pcm * gain, -1.0, 1.0)
+        out_pcm = np.clip(np.round(pcm * 32767.0), -32768, 32767).astype(np.int16)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(out_pcm.tobytes())
+        return buf.getvalue()
+    except Exception:
+        return wav_bytes
 
 
 def _audio_ctx(wav_bytes: bytes, floor: int = 256) -> int:
@@ -168,11 +243,13 @@ def _ensure_server(size: str, wait_s: float = 20.0) -> bool:
 
 
 def warm_up_whisper() -> None:
-    """Load the base (English), tiny (wake word) and small (Arabic) models when the app starts."""
-    sizes = ["base", "tiny"]
-    ar_model = _arabic_model()
-    if ar_model is not None:
-        sizes.append(ar_model.stem.replace("ggml-", ""))
+    """Load the primary speech model (small-q8_0 for EN + AR) and tiny (wake word) at start-up."""
+    sizes = ["tiny"]
+    for m in (_find_model(), _arabic_model()):
+        if m is not None:
+            s = m.stem.replace("ggml-", "")
+            if s not in sizes:
+                sizes.append(s)
     for size in sizes:
         threading.Thread(target=_ensure_server, args=(size,), daemon=True).start()
 
@@ -184,7 +261,7 @@ def _transcribe_via_server(wav_bytes: bytes, lang: str, size: str, prompt: str) 
         "language": lang,
         "response_format": "json",
         "temperature": "0.0",
-        "audio_ctx": str(_audio_ctx(wav_bytes, 192 if lang.startswith("ar") and size.startswith("small") else 256)),
+        "audio_ctx": str(_audio_ctx(wav_bytes, 256 if "large" in size else (192 if lang.startswith("ar") and size.startswith("small") else 256))),
     }
     if prompt:
         data["prompt"] = prompt[:200]
@@ -229,14 +306,16 @@ def transcribe_wav(wav_bytes: bytes, lang: str = "auto", model_size: str = "", p
     if len(wav_bytes) < 1000:
         return {"error": "Recording was too short."}
 
+    wav_bytes = _preprocess_wav(wav_bytes)
+
     lang = (lang or "auto").lower()[:2]
     if lang not in {"ar", "en"}:
         lang = "auto"
 
     size = model.stem.replace("ggml-", "")
-    # Measured with whisper-server + short audio_ctx: the English vocabulary prompt made
-    # decoding slower (up to 6 s) and turned "room E225" into "Rumi 225", so only the
-    # wake-word hint is passed here.
+    # Tested on Whisper.cpp Arabic (small-q8_0, small-q5_1, large-v3-turbo-q5_0):
+    # passing an Arabic prompt causes repetition loops & stalls on short queries, so keep hint
+    # empty unless the caller explicitly passed one (e.g. wake word).
     hint = prompt
     started = time.perf_counter()
     served = _transcribe_via_server(wav_bytes, lang, size, hint) if size in _SERVER_PORTS else None

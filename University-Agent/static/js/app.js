@@ -171,6 +171,17 @@
       const key = node.getAttribute('data-i18n-html');
       if (t[key]) node.innerHTML = t[key];
     });
+    // Quick question chips: label and the question they send follow the UI language.
+    const chipsAr = window.CAMPUS_CHIPS_AR || {};
+    document.querySelectorAll('.quick-prompt-btn').forEach((btn) => {
+      if (!btn.dataset.promptEn) {
+        btn.dataset.promptEn = btn.getAttribute('data-prompt') || '';
+        btn.dataset.labelEn = btn.textContent.trim();
+      }
+      const ar = state.lang === 'ar' ? chipsAr[btn.dataset.promptEn] : null;
+      btn.textContent = ar ? ar[0] : btn.dataset.labelEn;
+      btn.setAttribute('data-prompt', ar && ar[1] ? ar[1] : btn.dataset.promptEn);
+    });
 
     if (els.langToggleLabel) els.langToggleLabel.textContent = t.langSwitchLabel;
     if (els.avatarChatInput) els.avatarChatInput.placeholder = t.placeholderAvatarChat;
@@ -342,12 +353,14 @@
       .replace(/\s+/g, ' ')
       .trim();
     if (!clean) return [];
-    const sentences = clean.match(/(?:[^.!?؟\n]|\.(?=\d))+[.!?؟]*/g) || [clean]; // keep "1.5" whole
+    // A dot followed by a letter or digit is not a sentence end: keeps "1.5" and "info@msa.edu.eg" whole.
+    const sentences = clean.match(/(?:[^.!?؟\n]|\.(?=\S))+[.!?؟]*/g) || [clean];
     const pieces = [];
     sentences.forEach((s) => {
       let rest = s.trim();
       while (rest.length > 140) {
-        const cut = Math.max(rest.lastIndexOf('،', 140), rest.lastIndexOf(',', 140), rest.lastIndexOf(':', 140), rest.lastIndexOf(' ', 140));
+        const probe = rest.replace(/(\d),(?=\d)/g, '$1\u0000'); // never cut "274,680" at its comma
+        const cut = Math.max(probe.lastIndexOf('،', 140), probe.lastIndexOf(',', 140), probe.lastIndexOf(':', 140), probe.lastIndexOf(' ', 140));
         const at = cut > 40 ? cut + 1 : 140;
         pieces.push(rest.slice(0, at).trim());
         rest = rest.slice(at).trim();
@@ -449,6 +462,51 @@
     };
   }
 
+  function isArabicText(text) {
+    const s = String(text || '');
+    const ar = (s.match(/[\u0600-\u06FF]/g) || []).length;
+    if (!ar) return false;
+    const en = (s.match(/[A-Za-z]/g) || []).length;
+    return ar >= en || en < 4;
+  }
+
+  /* Keep spoken kiosk replies brief (~5-10 s): full tables & long bullet lists stay on screen,
+     while Jarvis speaks a concise summary instead of reading 10+ rows aloud. Short answers play in full. */
+  function summarizeForSpeech(text, isArabic) {
+    let raw = String(text || '').trim();
+    if (!raw) return '';
+    // Strip parenthetical Arabic glosses like "(قدرة)" when speaking English so English TTS never chokes on Arabic script.
+    if (!isArabic) {
+      raw = raw.replace(/\s*\([^)]*[\u0600-\u06FF][^)]*\)/g, '').replace(/[\u0600-\u06FF]+/g, '').replace(/\s{2,}/g, ' ').trim();
+    }
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const bulletLines = lines.filter((l) => /^[•\-*]/.test(l) || l.includes('|'));
+    if (bulletLines.length >= 4 && raw.length > 260) {
+      const firstLine = lines.find((l) => !/^[•\-*]/.test(l) && !l.includes('|')) || lines[0];
+      const tailLine = lines.length > 2 && !/^[•\-*]/.test(lines[lines.length - 1]) && !lines[lines.length - 1].includes('|')
+        ? lines[lines.length - 1]
+        : '';
+      const intro = firstLine.replace(/[:：]\s*$/, '').trim();
+      const tail = tailLine && tailLine !== firstLine && tailLine.length <= 130 ? ` ${tailLine}` : '';
+      const suffix = isArabic ? 'التفاصيل الكاملة معروضة أمامك على الشاشة.' : 'The full details are shown on the screen.';
+      return `${intro}. ${suffix}${tail}`.trim();
+    }
+    if (raw.length <= 340) return raw;
+    const flat = raw.replace(/\s+/g, ' ').trim();
+    const sents = flat.match(/(?:[^.!?؟]|\.(?=\S))+[.!?؟]*/g) || [flat];
+    let out = '';
+    for (let i = 0; i < sents.length && i < 2; i += 1) {
+      const candidate = (out ? `${out} ` : '') + sents[i].trim();
+      if (out && candidate.length > 260) break;
+      out = candidate;
+    }
+    if (!out) out = flat.slice(0, 220).trim();
+    if (out.length < flat.length - 40) {
+      out += isArabic ? ' وباقي التفاصيل معروضة على الشاشة.' : ' Full details are shown on the screen.';
+    }
+    return out;
+  }
+
   async function playServerTtsWav(text, isArabic, rate) {
     if (!splitForSpeech(text, isArabic).length) return false;
     const q = createSpeechQueue(isArabic, rate);
@@ -461,13 +519,13 @@
     if (!text) return;
     if (state.muted && !force) return;
     stopSpeaking();
-    const isArabic = /[\u0600-\u06FF]/.test(text);
+    const isArabic = isArabicText(text);
     const rate = els.ttsRate ? Number(els.ttsRate.value) || 1.0 : 1.0;
     const engine = els.ttsEngine ? els.ttsEngine.value : 'server'; // kiosk default: offline Piper
 
     if (engine === 'server') {
       const ok = await playServerTtsWav(text, isArabic, rate);
-      if (ok) return;
+      if (ok || isArabic) return; // Never fall back to robotic browser Arabic voices
     }
 
     if ('speechSynthesis' in window) {
@@ -552,8 +610,6 @@
       ? `<polyline points="${route.map((p) => p.join(',')).join(' ')}" class="cm-route"/>
          <circle cx="${route[route.length - 1][0]}" cy="${route[route.length - 1][1]}" r="6" class="cm-target"/>`
       : '';
-    const here = g.entrances[map.kiosk] || g.entrances.III;
-    const hereLabel = isAr ? 'أنت هنا' : 'You are here';
     const sciLabel = isAr ? 'العلوم والتكنولوجيا' : 'Science & Technology';
     const artsLabel = isAr ? 'الآداب والعلوم الإنسانية' : 'Arts & Humanities';
     const detail = map.floor != null
@@ -570,11 +626,6 @@
         ${wings}
         ${routeSvg}
         ${entrances}
-        <g class="cm-here">
-          <circle cx="${here[0]}" cy="${here[1]}" r="11" class="cm-here-pulse"/>
-          <circle cx="${here[0]}" cy="${here[1]}" r="6" class="cm-here-dot"/>
-          <text x="${here[0] + 12}" y="${here[1] + 18}" class="cm-here-label">${escapeHtml(hereLabel)}</text>
-        </g>
         <text x="110" y="226" class="cm-side">${escapeHtml(sciLabel)}</text>
         <text x="290" y="226" class="cm-side">${escapeHtml(artsLabel)}</text>
       </svg>`;
@@ -698,7 +749,9 @@
     let gotReply = false;
     // Prepared answers arrive in ~0.2 s. When the LLM is needed, nothing may be ready for
     // 1-3 s, so after 0.7 s Jarvis says a short cached "One moment." and the answer follows.
-    const qIsArabic = /[؀-ۿ]/.test(cleanQ);
+    const hasArabicChars = /[؀-ۿ]/.test(cleanQ);
+    const hasEnglishWords = /[A-Za-z]{3,}/.test(cleanQ.replace(/\b(?:SSB|MSA|[A-Za-z]\s*[-#]?\s*\d{3})\b/gi, ''));
+    const qIsArabic = hasArabicChars || (state.lang === 'ar' && !hasEnglishWords);
     const thinkingTimer = wantsVoice ? setTimeout(() => {
       if (gotReply || speechQ) return;
       stopSpeaking();
@@ -715,6 +768,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: cleanQ,
+          lang: state.lang || '',
           use_ollama: useOllama,
           ollama_model: useOllama ? selectedModel : '',
           entry_gate: explicitGate || '',
@@ -749,7 +803,7 @@
             clearTimeout(thinkingTimer);
             if (!speechQ) {
               stopSpeaking();
-              speechQ = createSpeechQueue(/[؀-ۿ]/.test(ev.text), rate);
+              speechQ = createSpeechQueue(isArabicText(ev.text), rate);
             }
             streamed = true;
             speechQ.add(ev.text);
@@ -773,8 +827,8 @@
       }
       if (speechQ && !streamed) {
         // Only "One moment." was queued: the answer follows it in the same queue (no cut-off).
-        const ans = data.answer || '';
-        if (ans && /[؀-ۿ]/.test(ans) === qIsArabic) {
+        const ans = data.spoken_answer || summarizeForSpeech(data.answer || '', isArabicText(data.answer || ''));
+        if (ans && isArabicText(ans) === qIsArabic) {
           speechQ.add(ans);
           streamed = true;
         } else {
@@ -786,14 +840,15 @@
       }
 
       const answer = data.answer || '';
-      state.lastAnswer = answer;
+      const spokenText = data.spoken_answer || summarizeForSpeech(answer, isArabicText(answer));
+      state.lastAnswer = spokenText || answer;
       state.pendingTarget = (data.needs_gate || (data.pending_target || '').startsWith('MSA_TOP_FAQ:'))
         ? (data.pending_target || '')
         : '';
       let followups = Array.isArray(data.suggested_questions) ? data.suggested_questions : [];
       const hasInteractiveOptions = Array.isArray(data.gate_options) && data.gate_options.length > 0;
       if (!followups.length && !data.needs_gate && !hasInteractiveOptions) {
-        const isArAns = /[\u0600-\u06FF]/.test(answer || cleanQ);
+        const isArAns = isArabicText(answer || cleanQ);
         followups = isArAns
           ? [
               'كيف تُدفع المصروفات الدراسية ورسوم الاعتماد البريطاني في MSA؟',
@@ -828,8 +883,8 @@
       if (speechQ) {
         speechQ.close(); // already speaking the streamed sentences
         await speechQ.done;
-      } else if (shouldAutoSpeak && answer) {
-        await speakText(answer);
+      } else if (shouldAutoSpeak && spokenText) {
+        await speakText(spokenText);
       } else {
         setAvatarState('idle');
       }
@@ -853,9 +908,9 @@
      (The browser's built-in SpeechRecognition is NOT used because Chrome sends that audio to Google.)
      Includes a simple energy-based Voice Activity Detector (VAD): recording stops automatically
      ~1.2 s after the student stops talking, or after 15 s max. */
-  // silenceMs: how long the student must be quiet before the question is sent. 0.7 s keeps
-  // the total question-to-voice time under the brief's 2 s target.
-  const VAD = { threshold: 0.018, silenceMs: 700, noSpeechMs: 6000, maxMs: 15000 };
+  // silenceMs: 950 ms gives enough room for natural pauses like "فين قاعة ... C111" without
+  // cutting off the room code, while keeping response snappy; threshold 0.012 catches softer voices.
+  const VAD = { threshold: 0.012, silenceMs: 950, noSpeechMs: 6500, maxMs: 15000 };
 
   function encodeWav16k(float32Chunks, inputRate) {
     const total = float32Chunks.reduce((n, c) => n + c.length, 0);
@@ -864,14 +919,58 @@
     float32Chunks.forEach((c) => { merged.set(c, off); off += c.length; });
     const ratio = inputRate / 16000;
     const outLen = Math.floor(merged.length / ratio);
-    const pcm = new Int16Array(outLen);
+    const mono = new Float32Array(outLen);
+    let mean = 0;
     for (let i = 0; i < outLen; i += 1) {
-      // simple averaging downsampler (acts as a low-pass filter)
+      // simple averaging downsampler (acts as a low-pass anti-aliasing filter)
       const start = Math.floor(i * ratio);
       const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
       let sum = 0;
       for (let j = start; j < end; j += 1) sum += merged[j];
-      const s = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+      const v = sum / Math.max(1, end - start);
+      mono[i] = v;
+      mean += v;
+    }
+    if (outLen > 0) {
+      mean /= outLen;
+      for (let i = 0; i < outLen; i += 1) mono[i] -= mean;
+    }
+
+    // Trim long leading/trailing silence (keep 180 ms before speech and 220 ms after)
+    // so Whisper doesn't waste encoder frames or hallucinate on empty mic padding.
+    let trimStart = 0;
+    let trimEnd = outLen;
+    const frameSize = 320; // 20 ms at 16 kHz
+    let firstActive = -1;
+    let lastActive = -1;
+    for (let pos = 0; pos + frameSize <= outLen; pos += frameSize) {
+      let sq = 0;
+      for (let j = 0; j < frameSize; j += 1) {
+        const s = mono[pos + j];
+        sq += s * s;
+      }
+      if (Math.sqrt(sq / frameSize) > 0.008) {
+        if (firstActive === -1) firstActive = pos;
+        lastActive = pos + frameSize;
+      }
+    }
+    if (firstActive !== -1 && lastActive > firstActive) {
+      trimStart = Math.max(0, firstActive - 2880);   // 180 ms lead-in
+      trimEnd = Math.min(outLen, lastActive + 3520); // 220 ms tail
+    }
+    const trimmed = mono.subarray(trimStart, trimEnd);
+
+    // Gentle peak normalization for softer mics (capped at 3.5x so background hiss isn't boosted)
+    let peak = 0;
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const a = Math.abs(trimmed[i]);
+      if (a > peak) peak = a;
+    }
+    const gain = peak > 0.03 && peak < 0.65 ? Math.min(3.5, 0.80 / peak) : 1.0;
+
+    const pcm = new Int16Array(trimmed.length);
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, trimmed[i] * gain));
       pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
     const buf = new ArrayBuffer(44 + pcm.length * 2);
@@ -1673,6 +1772,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question,
+          lang: state.lang || '',
           use_ollama: els.useOllama.checked,
           ollama_model: els.ollamaModel.value,
           entry_gate: els.entryGate ? els.entryGate.value : '',
@@ -1729,6 +1829,14 @@
     if (els.avatarMicBtn) els.avatarMicBtn.addEventListener('click', toggleAvatarMic);
     if (els.avatarSpeakBtn) els.avatarSpeakBtn.addEventListener('click', () => speakText(state.lastAnswer, true));
     if (els.avatarStopBtn) els.avatarStopBtn.addEventListener('click', stopSpeaking);
+    if (els.avatarStage) {
+      els.avatarStage.addEventListener('click', () => {
+        if (state.avatarState === 'speaking') stopSpeaking();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.avatarState === 'speaking') stopSpeaking();
+    });
     if (els.avatarMuteBtn) els.avatarMuteBtn.addEventListener('click', () => applyMuteState(!state.muted));
     if (els.avatarClearBtn) els.avatarClearBtn.addEventListener('click', clearChatFeed);
     if (els.ttsAutoSpeak) {
@@ -1751,7 +1859,10 @@
         const btn = e.target.closest('.quick-prompt-btn');
         if (!btn) return;
         const prompt = btn.getAttribute('data-prompt');
-        if (prompt) askAvatar(prompt);
+        if (prompt) {
+          state.pendingTarget = '';
+          askAvatar(prompt);
+        }
       });
     }
     if (els.avatarChatFeed) {
@@ -1765,7 +1876,10 @@
               b.disabled = true;
             });
           }
-          if (query) askAvatar(query);
+          if (query) {
+            state.pendingTarget = '';
+            askAvatar(query);
+          }
           return;
         }
         const btn = e.target.closest('.gate-choice-btn');

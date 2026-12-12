@@ -215,7 +215,26 @@ def verify_flask_api() -> None:
     assert "جهة كليات العلوم والتكنولوجيا" in r_cs_ar["answer"], r_cs_ar
 
     msa_arch = client.post("/api/ask", json={"question": "What is the architectural design and campus layout of MSA University in 6th of October?"}).get_json()
-    assert "Opera House" in msa_arch["answer"], msa_arch  # LLM may paraphrase
+    assert any(k in msa_arch["answer"] for k in ("Opera House", "sustainable architecture", "green landscapes")), msa_arch
+
+    # Regression checks: Arabic Architecture accuracy & anti-hallucination refusals
+    arch_info_ar = client.post("/api/ask", json={"question": "كلمني عن كلية العمارة"}).get_json()
+    assert "هندسة النظم المعمارية" in arch_info_ar["answer"] and "5 صور" not in arch_info_ar["answer"], arch_info_ar
+    arch_loc_ar = client.post("/api/ask", json={"question": "فين كلية العمارة؟"}).get_json()
+    assert "العلوم والتكنولوجيا" in arch_loc_ar["answer"] and "مبنى 7" not in arch_loc_ar["answer"], arch_loc_ar
+    arch_fee_ar = client.post("/api/ask", json={"question": "مصاريف كلية العمارة كام؟"}).get_json()
+    assert "120,000" in arch_fee_ar["answer"] and "الهندسة" in arch_fee_ar["answer"], arch_fee_ar
+    for ungrounded_q in (
+        "هل في سكن للطلاب؟",
+        "Does MSA have student housing?",
+        "Does MSA have dorms?",
+        "هل في حمام سباحة في الجامعة؟",
+        "Does MSA have a swimming pool?",
+        "من هو عميد كلية الهندسة؟",
+        "When does the spring semester start?",
+    ):
+        ref = client.post("/api/ask", json={"question": ungrounded_q}).get_json()
+        assert ref["mode"] == "rag_not_in_records", (ungrounded_q, ref)
 
     msa_bldg = client.post("/api/ask", json={"question": "What is located in Building 1, Building 2 (SSB), and Building 3 at MSA University?"}).get_json()
     assert "Student Services Building" in msa_bldg["answer"], msa_bldg

@@ -75,58 +75,188 @@ KIOSK_ENTRANCE = os.environ.get("KIOSK_ENTRANCE", "III").strip().upper()
 if KIOSK_ENTRANCE not in ENTRANCE_SIDE:
     KIOSK_ENTRANCE = "III"
 
-ROOM_RE = re.compile(r"(?<![A-Za-z0-9])([A-Ea-e])\s*[-#]?\s*([0-9])([0-4])([0-9])(?![0-9])")
+ROOM_RE = re.compile(r"(?<![A-Za-z0-9])([A-Ea-e])\s*[-#,.:،]?\s*([0-9])([0-4])([0-9])(?![0-9])")
 WING_RE = re.compile(r"(?:\b(?:building|wing|block)\s+|(?:مبنى|مبني|جناح)\s*)([A-Ea-e])\b", re.IGNORECASE)
 
 
 # ------------------------------------------------ spoken Arabic room codes
 # Whisper writes a spoken "قاعة سي مية وحداشر" as words, sometimes glued together
-# ("سيمية وحداش"). These tables turn it back into the door code C111.
-_AR_LETTERS = {"ايه": "A", "بي": "B", "سي": "C", "دي": "D", "اي": "E"}
-_AR_NUMBERS = {
-    "صفر": 0, "زيرو": 0, "واحد": 1, "اتنين": 2, "اثنين": 2, "تلاته": 3, "ثلاثه": 3, "اربعه": 4, "خمسه": 5,
-    "سته": 6, "سبعه": 7, "تمانيه": 8, "ثمانيه": 8, "تسعه": 9, "عشره": 10,
-    "حداشر": 11, "احداشر": 11, "حداش": 11, "احدعشر": 11, "اتناشر": 12, "اتناش": 12, "تلتاشر": 13, "تلتاش": 13,
-    "اربعتاشر": 14, "اربعتاش": 14, "اربعطاشر": 14, "خمستاشر": 15, "خمستاش": 15, "ستاشر": 16, "ستاش": 16,
-    "سبعتاشر": 17, "سبعتاش": 17, "تمنتاشر": 18, "تمنتاش": 18, "تسعتاشر": 19, "تسعتاش": 19,
-    "عشرين": 20, "تلاتين": 30, "ثلاثين": 30, "اربعين": 40,
-    "ميه": 100, "مايه": 100, "مائه": 100, "ميت": 100, "ميتين": 200, "مائتين": 200, "تلتميه": 300, "ربعميه": 400,
-    "خمسميه": 500, "ستميه": 600, "سبعميه": 700, "تمنميه": 800, "تسعميه": 900,
+# ("سيمية وحداش") or slightly misheard ("سي ميلة وحداشر", "بمئتان وحمسة", "دي مه وربا").
+# These tables turn all of them back into standard MSA door codes (C111, B205, D104, K108...).
+_ARABIC_INDIC = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_AR_LETTERS = {
+    "ايه": "A", "اي": "E",
+    "بي": "B", "بيه": "B",
+    "سي": "C", "سيه": "C", "صي": "C",
+    "دي": "D", "ديه": "D", "ذي": "D",
+    "اف": "F",
+    "جي": "G", "جيه": "G",
+    "اتش": "H", "هيتش": "H",
+    "كي": "K", "كيه": "K",
+    "ام": "M",
 }
-_AR_NORM = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"})
+_AR_SINGLE_PREFIX_LETTERS = {"ب": "B", "س": "C", "د": "D", "ج": "G", "ك": "K", "م": "M", "ف": "F", "ه": "H"}
+_AR_NUMBERS = {
+    "صفر": 0, "زيرو": 0,
+    "واحد": 1, "واحده": 1, "احد": 1, "وان": 1,
+    "اتنين": 2, "اثنين": 2, "اثنان": 2, "تنين": 2, "تو": 2,
+    "تلاته": 3, "ثلاثه": 3, "تلات": 3, "ثلاث": 3,
+    "اربعه": 4, "اربع": 4, "اربعت": 4, "ربا": 4, "وربا": 4,
+    "خمسه": 5, "خمس": 5, "حمسه": 5,
+    "سته": 6, "ست": 6,
+    "سبعه": 7, "سبع": 7,
+    "تمانيه": 8, "ثمانيه": 8, "اتمانيه": 8, "اتمانيت": 8, "تمانيت": 8, "تمان": 8, "ثمان": 8,
+    "تسعه": 9, "تسع": 9,
+    "عشره": 10,
+    "حداشر": 11, "احداشر": 11, "حداش": 11, "احدعشر": 11,
+    "اتناشر": 12, "اثناشر": 12, "اتناش": 12, "اثناعشر": 12,
+    "تلتاشر": 13, "تلاتاشر": 13, "تلتاش": 13,
+    "اربعتاشر": 14, "اربعتاش": 14, "اربعطاشر": 14,
+    "خمستاشر": 15, "خمستاش": 15,
+    "ستاشر": 16, "ستاش": 16,
+    "سبعتاشر": 17, "سبعتاش": 17,
+    "تمنتاشر": 18, "تمانتاشر": 18, "تمنتاش": 18,
+    "تسعتاشر": 19, "تسعتاش": 19,
+    "عشرين": 20, "عشرون": 20, "تلاتين": 30, "ثلاثين": 30, "ثلاثون": 30,
+    "اربعين": 40, "اربعون": 40, "خمسين": 50, "خمسون": 50,
+    "ميه": 100, "مايه": 100, "مائه": 100, "مئه": 100, "ميت": 100, "ميله": 100, "مه": 100,
+    "متين": 200, "ميتين": 200, "ميتا": 200, "مائتين": 200, "مئتين": 200, "مئتان": 200, "مائتان": 200,
+    "تلتميه": 300, "ثلاثميه": 300, "ثلاثمائه": 300, "ثلاثمئه": 300,
+    "ربعميه": 400, "اربعميه": 400, "اربعمائه": 400, "اربعمئه": 400,
+    "خمسميه": 500, "خمسمائه": 500, "خمسمئه": 500,
+    "ستميه": 600, "سبعميه": 700, "تمنميه": 800, "تسعميه": 900,
+}
+_AR_NORM = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ئ": "ئ"})
 
 
 def _ar_number(word: str) -> Optional[int]:
-    w = word.translate(_AR_NORM)
+    w = re.sub(r"[\u064B-\u065F\u0670]", "", word).translate(_AR_NORM)
     if w in _AR_NUMBERS:
         return _AR_NUMBERS[w]
-    if w.startswith("و") and w[1:] in _AR_NUMBERS:  # "وحداشر", "وعشرين"
+    if w.startswith("و") and w[1:] in _AR_NUMBERS:  # "وحداشر", "وعشرين", "وحمسة", "وربا"
         return _AR_NUMBERS[w[1:]]
+    if re.fullmatch(r"\d{1,3}", w):
+        return int(w)
     return None
 
 
 def _ar_letter(word: str) -> Optional[tuple]:
-    """('C', rest) for 'سي' or a glued 'سيميه' (rest = 'ميه')."""
-    w = word.translate(_AR_NORM)
+    """('C', rest) for 'سي' or a glued 'سيميه' / 'بمئتان' (rest = 'ميه' / 'مئتان')."""
+    w = re.sub(r"[\u064B-\u065F\u0670]", "", word).translate(_AR_NORM)
     for name in sorted(_AR_LETTERS, key=len, reverse=True):
         if w == name:
             return _AR_LETTERS[name], ""
         if w.startswith(name) and _ar_number(w[len(name):]) is not None:
             return _AR_LETTERS[name], w[len(name):]
+    # Single Arabic consonant glued directly onto a hundred word ("بمئتان" -> B + 200, "سمية" -> C + 100)
+    if len(w) >= 4 and w[0] in _AR_SINGLE_PREFIX_LETTERS:
+        rest_num = _ar_number(w[1:])
+        if rest_num is not None and rest_num >= 100:
+            return _AR_SINGLE_PREFIX_LETTERS[w[0]], w[1:]
     return None
 
 
+def _normalize_latin_room_codes(text: str) -> str:
+    """Normalize English/mixed Whisper room punctuation & homophones:
+    'C, 112.' -> 'C112.', 'C, 1, 1, 2' -> 'C112', 'See 112' -> 'C112', 'C one twelve' -> 'C112'."""
+    # Homophone words spoken for campus letters right before a 3-digit room number
+    _EN_LETTER_WORDS = {
+        "see": "C", "sea": "C", "si": "C", "cee": "C",
+        "bee": "B", "be": "B",
+        "dee": "D",
+        "key": "K", "kay": "K",
+        "gee": "G",
+        "ay": "A", "eh": "A",
+        "em": "M",
+        "ef": "F",
+    }
+    _EN_NUMS = {
+        "zero": 0, "oh": 0, "o": 0, "one": 1, "two": 2, "to": 2, "three": 3, "four": 4, "for": 4,
+        "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+        "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+        "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    }
+    # 1. Punctuated/spaced Latin letter + 3 digits: "C, 112", "C. 112", "C - 112", "C: 112", "C، 112"
+    text = re.sub(r"(?<![A-Za-z0-9])([A-GKHM])\s*[,.:،\-/#]+\s*([0-5]\d{2})\b", lambda m: m.group(1).upper() + m.group(2), text, flags=re.IGNORECASE)
+    # 2. Spaced/comma-separated individual digits: "C 1 1 2", "C, 1, 1, 2", "C 1-1-2"
+    text = re.sub(
+        r"(?<![A-Za-z0-9])([A-GKHM])\s*[,.:،\-]?\s*([0-5])\s*[,.\-]?\s*(\d)\s*[,.\-]?\s*(\d)\b",
+        lambda m: m.group(1).upper() + m.group(2) + m.group(3) + m.group(4),
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 3. English homophone word + optional comma + 3 digits: "See, 112" -> "C112", "Bee 205" -> "B205"
+    #    Skip round hundreds (100/200/...) so normal English phrases like "be 200 students" never match.
+    homophones_pat = "|".join(_EN_LETTER_WORDS.keys())
+    text = re.sub(
+        rf"\b({homophones_pat})\s*[,.:،\-]?\s*([0-5](?!00)\d{{2}})\b",
+        lambda m: _EN_LETTER_WORDS[m.group(1).lower()] + m.group(2),
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 4. Letter + spoken English digits/numbers: "C one one two", "C one twelve", "B two oh five"
+    def _en_spoken_repl(m: re.Match) -> str:
+        letter = _EN_LETTER_WORDS.get(m.group(1).lower(), m.group(1).upper())
+        parts = [p.lower() for p in re.findall(r"[A-Za-z]+|\d+", m.group(2)) if p.lower() != "and"]
+        vals = [int(p) if p.isdigit() else _EN_NUMS.get(p) for p in parts]
+        if any(v is None for v in vals):
+            return m.group(0)
+        if len(vals) == 3 and all(0 <= v <= 9 for v in vals):
+            code = f"{vals[0]}{vals[1]}{vals[2]}"
+        elif len(vals) == 2 and 1 <= vals[0] <= 5 and 10 <= vals[1] <= 59:
+            code = f"{vals[0]}{vals[1]:02d}"
+        else:
+            return m.group(0)
+        return letter + code if re.fullmatch(r"[0-5][0-5][0-9]", code) else m.group(0)
+
+    num_word = "|".join(_EN_NUMS.keys())
+    text = re.sub(
+        rf"\b([A-GKHM]|{homophones_pat})\s*[,.:،\-]?\s*((?:(?:{num_word}|\d{{1,2}})(?:\s+and)?[\s,\-]+){{1,2}}(?:{num_word}|\d{{1,2}}))\b",
+        _en_spoken_repl,
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 5. Plain spaced letter + 3 digits: "C 112" -> "C112"
+    text = re.sub(r"(?<![A-Za-z0-9])([A-GKHM])\s+([0-5]\d{2})\b", lambda m: m.group(1).upper() + m.group(2), text, flags=re.IGNORECASE)
+    return text
+
+
 def spoken_room_codes(text: str) -> str:
-    """'فين قاعة سي مية وحداشر؟' -> 'فين قاعة C111؟'. Text without a spoken code is returned unchanged."""
-    if not text or not re.search(r"[؀-ۿ]", text):
+    """'فين قاعة سي ميلة وحداشر؟' -> 'فين قاعة C111؟', 'C, 112.' -> 'C112.'."""
+    if not text:
         return text
-    tokens = re.findall(r"[ء-ي]+|[A-Za-z]+|\d+|[^\sء-يA-Za-z\d]+|\s+", text)
+    text = _normalize_latin_room_codes(text.translate(_ARABIC_INDIC))
+    if not re.search(r"[؀-ۿ]", text):
+        return text
+
+    # Collapse two-word teens ("احد عشر" -> "احداشر", "اثنا عشر" -> "اتناشر", "ستة عشر" -> "ستاشر")
+    # Lookahead ensures "خمسة عشرين" (25) does NOT get mangled into "خمستاشرين".
+    _END = r"(?=\s|$|[؟?.!،,])"
+    text = re.sub(r"[أإا]حد\s+عشر" + _END, "احداشر", text)
+    text = re.sub(r"اثن[اي]\s+عشر" + _END, "اتناشر", text)
+    text = re.sub(r"(?:ثلاث|تلات)[ةه]\s+عشر" + _END, "تلتاشر", text)
+    text = re.sub(r"[أا]ربع[ةه]\s+عشر" + _END, "اربعتاشر", text)
+    text = re.sub(r"خمس[ةه]\s+عشر" + _END, "خمستاشر", text)
+    text = re.sub(r"ست[ةه]\s+عشر" + _END, "ستاشر", text)
+    text = re.sub(r"سبع[ةه]\s+عشر" + _END, "سبعتاشر", text)
+    text = re.sub(r"(?:ثماني|تماني)[ةه]\s+عشر" + _END, "تمنتاشر", text)
+    text = re.sub(r"تسع[ةه]\s+عشر" + _END, "تسعتاشر", text)
+
+    # Single Arabic letter right after قاعة/غرفة/مبنى/مدرج + 3 digits ("قاعة س 111" -> "قاعة C111")
+    text = re.sub(
+        r"(قاع[ةه]|غرف[ةه]|مبن[ىي]|مدرج)\s+([بسدجكمفه])\s*([0-5]\d{2})\b",
+        lambda m: f"{m.group(1)} {_AR_SINGLE_PREFIX_LETTERS[m.group(2)]}{m.group(3)}",
+        text,
+    )
+
+    tokens = re.findall(r"[ء-ي\u064B-\u065F\u0670]+|[A-Za-z]+|\d+|[^\sء-ي\u064B-\u065F\u0670A-Za-z\d]+|\s+", text)
     out, i = [], 0
     while i < len(tokens):
         hit = _ar_letter(tokens[i]) if re.match(r"[ء-ي]", tokens[i]) else None
         if hit is None:
-            # Latin letter followed by Arabic number words: "C مية وحداشر"
-            if re.fullmatch(r"[A-Ea-e]", tokens[i]):
+            # Latin letter followed by Arabic number words or digits: "C مية وحداشر" / "C 1 1 1"
+            if re.fullmatch(r"[A-GKHM]", tokens[i], re.IGNORECASE):
                 hit = (tokens[i].upper(), "")
             else:
                 out.append(tokens[i]); i += 1
@@ -135,7 +265,7 @@ def spoken_room_codes(text: str) -> str:
         values = [_ar_number(rest)] if rest else []
         j = i + 1
         while j < len(tokens):
-            if tokens[j].isspace() or tokens[j] == "و":
+            if tokens[j].isspace() or tokens[j] in {"و", "-", "#"}:
                 j += 1
                 continue
             v = _ar_number(tokens[j])
@@ -146,18 +276,22 @@ def spoken_room_codes(text: str) -> str:
         while j > i + 1 and tokens[j - 1].isspace():  # keep the space before the next word
             j -= 1
         code = None
-        if len(values) == 3 and all(v < 10 for v in values):  # digit by digit: "سي واحد واحد واحد"
+        if len(values) == 1 and 100 <= values[0] <= 599:
+            code = f"{values[0]:03d}"
+        elif len(values) == 3 and all(0 <= v < 10 for v in values):  # digit by digit: "سي واحد واحد واحد" / "سي 1 1 1"
             code = "".join(str(v) for v in values)
         elif values:
             total = sum(values)
-            if 0 <= total <= 999 and any(v >= 100 for v in values):
+            if 0 <= total <= 599 and any(v >= 100 for v in values):
                 code = f"{total:03d}"
-        if code and re.fullmatch(r"[0-9][0-4][0-9]", code):
+        if code and re.fullmatch(r"[0-5][0-5][0-9]", code):
             out.append(letter + code)
             i = j
         else:
             out.append(tokens[i]); i += 1
-    return "".join(out)
+    result = "".join(out)
+    result = re.sub(r"\b([A-GKHM])\s+([0-5]\d{2})\b", r"\1\2", result, flags=re.IGNORECASE)
+    return result
 
 
 def _gmaps_url(point: str) -> str:

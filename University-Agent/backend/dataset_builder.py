@@ -33,7 +33,7 @@ from backend.msa_curricula import (
 from backend.parsers import ExtractedSection, clean_text, detect_language, parse_uploaded_file
 from backend import campus_map, fast_answers
 
-TOKEN_RE = re.compile(r"[\u0600-\u06FF]+|[A-Za-z0-9]+")
+TOKEN_RE = re.compile(r"[\u0621-\u065F\u0660-\u0669\u0670]+|[A-Za-z0-9]+")
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?؟\n])\s+")
 
 
@@ -278,7 +278,7 @@ def normalize_arabic(token: str) -> str:
     token = token.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
     token = token.replace("ى", "ي").replace("ة", "ه")
     token = token.lower()
-    if re.match(r"^[\u0600-\u06FF]{4,}$", token):
+    if re.match(r"^[\u0621-\u064A]{4,}$", token):
         for prefix in ("وال", "بال", "كال", "فال", "لل", "ال"):
             if token.startswith(prefix) and len(token) - len(prefix) >= 3:
                 token = token[len(prefix) :]
@@ -503,7 +503,7 @@ FACILITY_ROUTES: List[Tuple[List[str], str, str]] = [
         "تقع كلية علوم الحاسب في جهة كليات العلوم والتكنولوجيا في المبنى الرئيسي (أجنحة C وD وE)، كما تستخدم معامل كمبيوتر وقاعات إضافية في مبنى K (مثل K110 وK312) ومبنى G ومبنى H.",
     ),
     (
-        ["engineering", "architecture department", "هندسه", "الهندسه", "معماري", "عماره"],
+        ["engineering", "architecture", "architecture department", "هندسه", "الهندسه", "معماري", "معماريه", "عماره", "العماره"],
         "The Faculty of Engineering (including Architectural Systems Engineering) is on the Faculties of Science and Technology side of the main building (wings C, D and E), supported by technical workshops in Building F, computer labs in Building G, and the sustainable MSA Center of Earth.",
         "تقع كلية الهندسة (بما فيها قسم هندسة النظم المعمارية) في جهة كليات العلوم والتكنولوجيا في المبنى الرئيسي (أجنحة C وD وE)، وتدعمها ورش الهندسة في مبنى F ومعامل مبنى G ومركز الأرض المستدام.",
     ),
@@ -535,7 +535,7 @@ FACILITY_ROUTES: List[Tuple[List[str], str, str]] = [
     (
         ["food court", "food", "restaurant", "restaurants", "cafeteria", "cafeterias", "cafe", "cafes", "coffee", "eat", "dining", "فود كورت", "كافتيريا", "كافتيريات", "مطاعم", "مطعم", "كافيه", "اكل", "قهوه"],
         "MSA University Food Court restaurants and cafes:\n• Qadra (قدرة)\n• Krispy Kreme\n• Cinnabon\n• Cilantro\n• TBS (The Bakery Shop)\n• Batates & Zalabya\n• Abu Auf\n• Costa Coffee\n• Papa John's",
-        "المطاعم والكافيهات الموجودة في فود كورت جامعة MSA:\n• قدرة (Qadra)\n• كريسبي كريم (Krispy Kreme)\n• سينابون (Cinnabon)\n• سيلانترو (Cilantro)\n• تي بي إس (TBS - The Bakery Shop)\n• بطاطس وزلابيا (Batates & Zalabya)\n• أبو عوف (Abu Auf)\n• كوستا كوفي (Costa Coffee)\n• بابا جونز (Papa John's)",
+        "في فود كورت الجامعة:\n• قدرة،\n• كريسبي كريم،\n• سينابون،\n• سيلانترو،\n• تي بي إس،\n• بطاطس وزلابيا،\n• أبو عوف،\n• كوستا كوفي،\n• وبابا جونز.",
     ),
 ]
 
@@ -769,22 +769,35 @@ def _build_single_gate_direction(bldg_key: str, floor_step_en: str, floor_step_a
     return f"Directions from Gate {gate}: {step}{floor_step_en}"
 
 
+def _resolve_is_arabic(question: str, ui_lang: str = "") -> bool:
+    """Return True when the reply should be in Arabic: Arabic text in the question, or a numeric/room-code
+    question ("111", "C111", "B205", "K108", "SSB") asked while the kiosk UI is set to Arabic."""
+    q = clean_text(question)
+    if detect_language(q) == "ar":
+        return True
+    if (ui_lang or "").lower().startswith("ar"):
+        no_codes = re.sub(r"\b(?:SSB|MSA|[A-Za-z]\s*[-#]?\s*\d{3})\b", " ", q, flags=re.IGNORECASE)
+        if not re.search(r"[A-Za-z]{3,}", no_codes):
+            return True
+    return False
+
+
 def resolve_msa_room_or_location(
     question: str,
     chunks: List[Dict[str, Any]],
     entry_gate: str = "",
     pending_target: str = "",
+    ui_lang: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Decode MSA room/building codes. If no gate is given, ask which gate (1-4) with interactive options."""
     q_clean = campus_map.spoken_room_codes(clean_text(question))  # typed "قاعة سي مية وحداشر" -> C111
-    q_lang = detect_language(q_clean)
-    is_ar = q_lang == "ar"
+    is_ar = _resolve_is_arabic(q_clean, ui_lang=ui_lang)
     chosen_gate = _extract_gate_from_question(q_clean, entry_gate=entry_gate)
 
     # If the user replied with just a gate ("Gate 2", "2", "بوابة 3") after a room question, resolve using pending_target
     effective_query = q_clean
     is_gate_followup = False
-    if pending_target and chosen_gate and not re.search(r"\b(SSB|[ABCDEFGHKLMN])\s*[-#]?\s*([0-5]\d{2})\b", q_clean, re.IGNORECASE):
+    if pending_target and chosen_gate and not re.search(r"\b(SSB|[ABCDEFGHKLMN])\s*[-#,.:،]?\s*([0-5]\d{2})\b", q_clean, re.IGNORECASE):
         if not re.search(r"(?:\bbuilding\s+|مبنى\s+|مبني\s+)(SSB|1[0-3]|[1-9]|[ABCDEFGHKLMN])\b", q_clean, re.IGNORECASE):
             effective_query = f"{pending_target} Gate {chosen_gate}"
             is_gate_followup = True
@@ -819,7 +832,7 @@ def resolve_msa_room_or_location(
         }
 
     # 1. Exact room code detection like C211, C111, K108, G204, B005, M108, A104, D301, SSB 201
-    room_match =re.search(r"\b(SSB|[ABCDEFGHKLMN])\s*[-#]?\s*([0-5]\d{2})\b", effective_query, re.IGNORECASE)
+    room_match = re.search(r"\b(SSB|[ABCDEFGHKLMN])\s*[-#,.:،]?\s*([0-5]\d{2})\b", effective_query, re.IGNORECASE)
     if room_match:
         bldg_key = room_match.group(1).upper()
         room_num = room_match.group(2)
@@ -953,10 +966,53 @@ def resolve_msa_room_or_location(
                 "gate_options": [],
             }
 
+    # 2b. Bare 3-digit room number without a wing letter (e.g. "111", "قاعة 111", "فين 205؟"):
+    #     Ask the student which wing/building letter it belongs to with clickable wing choices.
+    bare_room = re.fullmatch(
+        r"\s*(?:(?:فين|أين|اين|مكان|موقع|قاعة|قاعه|غرفة|غرفه|مدرج|رقم|where\s+is|room|hall)\s+){0,3}([0-5][0-5][0-9])\s*[؟?!.]*\s*",
+        q_clean,
+        re.IGNORECASE,
+    )
+    if bare_room and not pending_target:
+        num = bare_room.group(1)
+        wings = ("C", "D", "E", "A", "B", "K")
+        wing_opts = [
+            {
+                "gate": "",
+                "label": f"{w}{num}",
+                "target": "",
+                "query": f"فين قاعة {w}{num}؟" if is_ar else f"Where is room {w}{num}?",
+            }
+            for w in wings
+        ]
+        answer = (
+            f"من فضلك حدد حرف الجناح أو المبنى قبل رقم القاعة {num} (مثلاً C{num} أو D{num} أو B{num} أو E{num}) لأرشدك لمكانها بالضبط."
+            if is_ar
+            else f"Please choose the wing or building letter before room {num} (for example C{num}, D{num}, B{num}, or E{num}) so I can guide you to the exact room."
+        )
+        return {
+            "answer": answer,
+            "matches": [
+                {
+                    "id": f"msa_room_need_wing_{num}",
+                    "kind": "room_locator",
+                    "title": f"Room {num} — Choose Wing",
+                    "excerpt": answer,
+                    "source_file": "MSA_Rooms_and_Locations_Guide.md",
+                    "course": "MSA Main Building Wall Map",
+                    "confidence": 0.95,
+                }
+            ],
+            "mode": "msa_room_locator",
+            "needs_gate": False,
+            "pending_target": "",
+            "gate_options": wing_opts,
+        }
+
     # 3. Direct "Where is <facility/faculty>?" or food court / dining intent
     location_intent = bool(
         re.search(
-            r"\b(where|location|located|find|room|hall|floor|building|map|directions|food court|restaurant|restaurants|cafeteria|cafeterias|eat|dining|is there an?|are there|on campus)\b|(فين|أين|اين|مكان|موقع|قاعة|قاعه|غرفة|غرفه|مبنى|مبني|مدرج|فود كورت|مطاعم|مطعم|كافتيريا|اكل|هل يوجد|يوجد)",
+            r"\b(where|location|located|find|room|hall|floor|building|map|directions|food court|restaurant|restaurants|cafeteria|cafeterias|eat|dining|is there an?|are there|have an?|has an?|on campus)\b|(فين|أين|اين|مكان|موقع|قاعة|قاعه|غرفة|غرفه|مبنى|مبني|مدرج|فود كورت|مطاعم|مطعم|كافتيريا|اكل|هل يوجد|يوجد)",
             q_clean,
             re.IGNORECASE,
         )
@@ -1386,6 +1442,11 @@ def _format_single_faculty_tuition(fac_key: str, is_ar: bool) -> Dict[str, Any]:
             f"الطلاب المصريون (بالجنيه المصري):\n{egp_lines}\n{uk_line}{extra}\n\n"
             f"الطلاب الأجانب / غير المصريين (بالدولار الأمريكي{intl_uk}):\n{usd_lines}"
         )
+        a_egp = egp["A"]["total"].replace(" EGP", "").strip()
+        d_egp = egp["D"]["total"].replace(" EGP", "").strip()
+        spoken_answer = (
+            f"مصاريف {fee['label_ar']} من {a_egp} إلى {d_egp} جنيه سنوياً، والتفاصيل كاملة على الشاشة."
+        )
     else:
         uk_line = (
             f"• British Validation Fee ({fee['uk_partner_en']}): + {fee['uk_fee']} per year (paid in 1st semester)."
@@ -1407,9 +1468,15 @@ def _format_single_faculty_tuition(fac_key: str, is_ar: bool) -> Dict[str, Any]:
             f"Egyptian Students (EGP):\n{egp_lines}\n{uk_line}{extra}\n\n"
             f"International / Non-Egyptian Students (USD{intl_uk}):\n{usd_lines}"
         )
+        a_egp = egp["A"]["total"].replace(" EGP", "").strip()
+        d_egp = egp["D"]["total"].replace(" EGP", "").strip()
+        spoken_answer = (
+            f"{fee['label_en']} annual tuition is {a_egp} to {d_egp} Egyptian pounds. Full details are on your screen."
+        )
 
     return {
         "answer": answer,
+        "spoken_answer": spoken_answer,
         "matches": [
             {
                 "id": f"msa_tuition_{fac_key}",
@@ -1463,6 +1530,10 @@ def resolve_msa_tuition_fees(question: str, pending_target: str = "") -> Optiona
 
     # Ignore unrelated course/general price questions (e.g. "price of bitcoin") unless MSA/faculty/tuition context is present
     specific_fac = _match_specific_faculty(q_clean)
+    if not specific_fac:
+        matched_major = _match_specific_major(q_clean)
+        if matched_major:
+            specific_fac = matched_major[0]
     has_msa_or_tuition_ctx = bool(
         specific_fac
         or re.search(
@@ -1515,8 +1586,14 @@ def resolve_msa_tuition_fees(question: str, pending_target: str = "") -> Optiona
         }
         for fee in MSA_TUITION_FEES.values()
     ]
+    spoken_all_tuition = (
+        "المصاريف لكل الكليات معروضة على الشاشة، اختر الكلية للتفاصيل."
+        if is_ar
+        else "Tuition fees for all 11 faculties are on your screen. Pick a faculty for full details."
+    )
     return {
         "answer": answer,
+        "spoken_answer": spoken_all_tuition,
         "matches": [
             {
                 "id": "msa_tuition_all_faculties",
@@ -1580,7 +1657,7 @@ def resolve_msa_faculties(question: str, pending_target: str = "") -> Optional[D
     )
     is_rules_q = bool(
         re.search(
-            r"\b(attendance|gpa|probation|document|documents|igcse|american|elpt|exam|plagiarism|bus|greenwich|bedfordshire|tuition|fee|fees|cost|price|scholarship|scholarships|discount|minimum|score|scores|categories|category|refund|payment|transfer)\b|(غياب|حضور|معدل|اوراق|قبول|امتحان|اتوبيس|جرينتش|بيدفوردشير|مصاريف|مصروفات|رسوم|سعر|بكام|كام|فلوس|منح|منحة|خصم|تنسيق|الحد الادنى|الحد الأدنى|تحويل|سداد|دفع)",
+            r"\b(attendance|gpa|probation|document|documents|igcse|american|elpt|exam|plagiarism|bus|greenwich|bedfordshire|tuition|fee|fees|cost|price|scholarship|scholarships|discount|minimum|score|scores|categories|category|refund|payment|transfer|dean|president|chair|head|professor|doctor|instructor|lecturer|staff)\b|(غياب|حضور|معدل|اوراق|قبول|امتحان|اتوبيس|جرينتش|بيدفوردشير|مصاريف|مصروفات|رسوم|سعر|بكام|كام|فلوس|منح|منحة|خصم|تنسيق|الحد الادنى|الحد الأدنى|تحويل|سداد|دفع|عميد|رئيس|وكيل|دكتور|استاذ|معيد)",
             q_clean,
             re.IGNORECASE,
         )
@@ -1827,11 +1904,12 @@ def query_local_rag(
     qa_pairs: List[Dict[str, Any]],
     top_k: int = 3,
     use_ollama: bool = False,
-    ollama_model: str = "phi3:mini",
+    ollama_model: str = "",
     entry_gate: str = "",
     pending_target: str = "",
     rag_engine: Any = None,
     on_piece: Any = None,
+    ui_lang: str = "",
 ) -> Dict[str, Any]:
     """Run real Vector RAG (ChromaDB embeddings + retrieval + augmented generation) with interactive MSA dialogs."""
     start = time.perf_counter()
@@ -1874,13 +1952,52 @@ def query_local_rag(
             "retrieved_chunks": trace_chunks,
         }
 
-    is_ar_q = detect_language(question) == "ar"
+    is_ar_q = _resolve_is_arabic(question, ui_lang=ui_lang)
+
+    # Reject questions specifically about another university (Cairo Univ, AUC, GUC, Ain Shams, etc.)
+    # unless MSA itself is also asked about — prevents MSA tuition/faculty tables answering Cairo Univ queries.
+    _q_norm_uni = re.sub(r"[ً-ْـ]", "", clean_text(question).lower()).replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+    _asks_other_uni = bool(
+        re.search(
+            r"\b(cairo university|ain shams|auc|guc|american university|german university|british university in egypt|bue|"
+            r"nile university|helwan university|alexandria university|misr university|must)\b|"
+            r"جامعه القاهره|عين شمس|الجامعه الامريكيه|الجامعه الالمانيه|الجامعه البريطانيه|جامعه حلوان|جامعه النيل|جامعه الاسكندريه",
+            _q_norm_uni,
+            re.IGNORECASE,
+        )
+    )
+    if _asks_other_uni and not re.search(r"\bmsa\b|اكتوبر للعلوم الحديثه", _q_norm_uni, re.IGNORECASE):
+        return _build_not_in_records_response(
+            question,
+            is_ar_q,
+            _build_rag_trace("Anti-Hallucination Guardrail (External University)", []),
+            round((time.perf_counter() - start) * 1000, 1),
+        )
 
     # Handle Yes/No follow-up to "Would you like me to guide you to the Student Affairs location?"
     if pending_target == "GUIDE_STUDENT_AFFAIRS":
         q_low = clean_text(question).lower()
-        is_yes = bool(re.search(r"\b(yes|yeah|yep|sure|ok|okay|please|guide|show|student affairs)\b|(نعم|ايوه|أيوة|اه|آه|أرشدني|موافق|اكيد|أكيد)", q_low, re.IGNORECASE))
-        is_no = bool(re.search(r"\b(no|nope|nah|cancel|thanks)\b|(لا|لأ|شكراً|شكرا)", q_low, re.IGNORECASE)) and not is_yes
+        is_new_question = ("?" in q_low or "؟" in q_low)
+        _ar_b = r"(?:^|[\s،,.!?؟])"
+        _ar_e = r"(?=$|[\s،,.!?؟])"
+        is_yes = (not is_new_question) and bool(
+            re.search(
+                r"\b(yes|yeah|yep|sure|ok|okay|please|guide|show|student affairs)\b"
+                + r"|"
+                + _ar_b + r"(نعم|ايوه|أيوة|ايوا|أيوا|اه|آه|أرشدني|ارشدني|موافق|اكيد|أكيد)" + _ar_e,
+                q_low,
+                re.IGNORECASE,
+            )
+        )
+        is_no = (not is_new_question) and (not is_yes) and bool(
+            re.search(
+                r"\b(no|nope|nah|cancel|thanks)\b"
+                + r"|"
+                + _ar_b + r"(لا|لأ|شكراً|شكرا)" + _ar_e,
+                q_low,
+                re.IGNORECASE,
+            )
+        )
         if is_yes:
             bldg = MSA_BUILDINGS["SSB"]
             ssb = campus_map.describe_ssb(question, is_ar_q, force=True)
@@ -1923,6 +2040,9 @@ def query_local_rag(
                 "rag_trace": _build_rag_trace("Campus Assistant", []),
                 "suggested_questions": build_contextual_followups("general", polite, "assistant_ack", is_ar_q),
             }
+        # Student ignored the Student Affairs Yes/No prompt and asked a brand-new question:
+        # clear pending_target so prepared answers and normal guides handle the new question.
+        pending_target = ""
 
     # Check faculty-specific Q1–Q5 FAQ handler (when user picked a faculty study plan and clicked/typed Q1–Q5)
     faq_hit = resolve_msa_faculty_faq(question, pending_target=pending_target)
@@ -1933,9 +2053,16 @@ def query_local_rag(
         return faq_hit
 
     # Prepared bilingual answers for the most common questions (no LLM -> speaks in < 2 s).
-    # Not during a multi-step dialog (gate / faculty pick), where pending_target drives the reply.
+    # Skip only while actively answering a short multi-step dialog reply (gate / faculty / category).
+    q_words = clean_text(question).split()
+    looks_like_new_question = (
+        not pending_target
+        or "?" in question
+        or "؟" in question
+        or len(q_words) >= 4
+    )
     prepared = None
-    if not pending_target:
+    if looks_like_new_question:
         prepared = fast_answers.answer(
             question,
             is_ar_q,
@@ -1997,7 +2124,7 @@ def query_local_rag(
         return faculty_hit
 
     # Check MSA room / building / facility locator (augmented with live vector RAG trace)
-    room_hit = resolve_msa_room_or_location(question, chunks, entry_gate=entry_gate, pending_target=pending_target)
+    room_hit = resolve_msa_room_or_location(question, chunks, entry_gate=entry_gate, pending_target=pending_target, ui_lang=ui_lang)
     if room_hit:
         room_hit["latency_ms"] = round((time.perf_counter() - start) * 1000, 1)
         room_hit["rag_trace"] = _build_rag_trace("RAG + MSA Campus Gate Locator", room_hit["matches"])

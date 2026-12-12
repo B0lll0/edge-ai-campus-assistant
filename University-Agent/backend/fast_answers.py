@@ -351,6 +351,46 @@ ENTRIES: List[Dict[str, Any]] = [
         "source": "MSA_Rooms_and_Locations_Guide.md",
     },
     {
+        "id": "architecture_program",
+        "rules": [
+            [r"\b(architectur\w*|ase)\b|عماره|العماره|معماري|معماريه",
+             r"\b(faculty|college|department|major|program\w*|study|studying|about|info\w*|details|does|have|is there|offer\w*|tell)\b|كليه|قسم|تخصص|دراسه|يدرس|بتدرس|معلومات|تفاصيل|كلمني|ايه هي|ما هي|هل في|هل يوجد|عندكم|موجود"],
+            [r"^\s*(كليه\s*)?(ال)?(هندسه\s*)?(ال)?(عماره|معماريه)\s*[؟?]?\s*$"],
+        ],
+        "exclude": r"\b(where|location|building|room|floor|gate|map|directions|fee|fees|tuition|cost|price|how much|minimum|score|percentage|study plan|subjects|courses|curriculum|modules|syllabus|campus layout|architectural design of|50 acre)\b|"
+                   r"فين|اين|وين|مكان|موقع|مبني|قاعه|غرفه|بوابه|مصاريف|مصروفات|رسوم|سعر|بكام|كام|تنسيق|الحد الادني|اقل مجموع|خطه|مواد|مقررات|المنهج|تصميمات|مساحه الحرم",
+        "examples": [
+            "Tell me about the Architecture department at MSA.",
+            "Does MSA have a Faculty of Architecture?",
+            "What does the Architecture Department at MSA University study?",
+            "كلمني عن كلية العمارة",
+            "هل في كلية عمارة في MSA؟",
+        ],
+        "en": "MSA does not have a standalone Faculty of Architecture; Architecture is offered as Architectural Systems Engineering (ASE) inside the Faculty of Engineering (5-year dual degree with the University of Greenwich, on the Science and Technology side in wings C, D and E, with workshops in Building 6 and the MSA Center of Earth). "
+        "It covers architectural design studios, urban planning, landscape, environmental control, CAD/BIM and construction management. "
+        "For Interior Architecture, the Faculty of Arts and Design offers a 4-year Interior Design programme with the University of Bedfordshire.",
+        "ar": "لا توجد كلية عمارة مستقلة في جامعة MSA، لكن العمارة تُدرس كقسم هندسة النظم المعمارية (ASE) داخل كلية الهندسة بنظام 5 سنوات وشهادة مزدوجة مع جامعة جرينتش، في جهة كليات العلوم والتكنولوجيا (أجنحة C وD وE) مع ورش مبنى 6 ومركز الأرض المستدام. "
+        "يدرس القسم التصميم المعماري، التخطيط العمراني، تنسيق المواقع، أنظمة التحكم البيئي، الـ CAD وBIM وإدارة المشروعات. "
+        "كما تقدم كلية الفنون والتصميم تخصص التصميم الداخلي (العمارة الداخلية) بنظام 4 سنوات بالشراكة مع جامعة بيدفوردشير.",
+        "source": "MSA_University_Guide_AR.md",
+    },
+    {
+        "id": "student_activities",
+        "rules": [
+            [r"\b(clubs?|student activities|campus activities|extracurricular\w*|societies)\b|انشطه طلابيه|الانشطه الطلابيه|انشطه الجامعه|الانشطه في الجامعه|نشاط طلابي|نوادي|انديه طلابيه"],
+        ],
+        "exclude": r"\b(scholarship|discount|fee|fees)\b|منحه|منح|خصم|مصاريف",
+        "examples": [
+            "What clubs and student activities are there?",
+            "ايه الانشطة الطلابية في الجامعة؟",
+        ],
+        "en": "Student activities, seminars, career events like Build Your Future, the Meeting Hall and the renovated Cinema Halls are centred in the Student Services Building (SSB, Building 2, a separate building from the main building). "
+        "For sports, the campus has the MSA Gym in Building 7 plus outdoor football, basketball, volleyball and padel courts.",
+        "ar": "تتركز الأنشطة الطلابية والندوات وفعاليات التوظيف مثل Build Your Future وقاعة الاجتماعات وقاعتي السينما في مبنى خدمات الطلاب SSB (مبنى 2، وهو مبنى مستقل عن المبنى الرئيسي). "
+        "كما يضم الحرم الجامعي جيم الجامعة في مبنى 7 وملاعب كرة قدم وسلة وطائرة وبادل.",
+        "source": "MSA_Campus_Buildings_and_Architecture_EN.md",
+    },
+    {
         "id": "about_msa",
         "rules": [[r"^\s*(what is|what's|tell me about|who is)\s+(the\s+)?msa( university)?\s*\??\s*$|^\s*(ايه هي|ما هي|عرفني ب|احكيلي عن)\s*(جامعه\s*)?msa\s*[؟?]?\s*$"]],
         "examples": ["What is MSA University?", "What is MSA?", "Tell me about MSA University."],
@@ -365,7 +405,7 @@ ENTRIES: List[Dict[str, Any]] = [
 # Answered before the fees / faculty guides in query_local_rag (they would grab these by key word).
 BEFORE_GUIDES = {
     "scholarships", "fees_payment", "uk_summer", "transfer", "dual_degree",
-    "syndicate", "greenwich", "bedfordshire", "min_scores",
+    "syndicate", "greenwich", "bedfordshire", "min_scores", "architecture_program",
 }
 
 for _e in ENTRIES:
@@ -378,7 +418,7 @@ _MIN_SCORES = [
     (r"dent\w*|اسنان", "Dentistry", "طب الأسنان", 77, 82),
     (r"physical therapy|physiotherapy|\bpt\b|علاج طبيعي|العلاج الطبيعي", "Physical Therapy", "العلاج الطبيعي", 75, 78),
     (r"pharma\w*|صيدله", "Pharmacy", "الصيدلة", 71, 73),
-    (r"engineer\w*|هندسه", "Engineering", "الهندسة", 68, 70),
+    (r"engineer\w*|architectur\w*|هندسه|عماره|معمار\w*", "Engineering", "الهندسة", 68, 70),
     (r"computer science|\bcs\b|computer|حاسب|حاسبات", "Computer Science", "علوم الحاسب", 60, 65),
     (r"biotech\w*|nutrition|arts?|design|management|business|mass comm\w*|media|languages?|"
      r"تكنولوجيا حيويه|تغذيه|فنون|تصميم|اداره|اعلام|لغات", "this faculty", "هذه الكلية", 55, 58),

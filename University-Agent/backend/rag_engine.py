@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
-TOKEN_RE = re.compile(r"[\u0600-\u06FF]+|[A-Za-z0-9]+")
+TOKEN_RE = re.compile(r"[\u0621-\u065F\u0660-\u0669\u0670]+|[A-Za-z0-9]+")
 VECTOR_DIM = 384
 COLLECTION_PREFIX = "campus_rag"
 
@@ -38,7 +38,7 @@ def normalize_arabic_token(token: str) -> str:
     token = token.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
     token = token.replace("ى", "ي").replace("ة", "ه")
     token = token.lower()
-    if re.match(r"^[\u0600-\u06FF]{4,}$", token):
+    if re.match(r"^[\u0621-\u064A]{4,}$", token):
         for prefix in ("وال", "بال", "كال", "فال", "لل", "ال"):
             if token.startswith(prefix) and len(token) - len(prefix) >= 3:
                 token = token[len(prefix) :]
@@ -204,17 +204,89 @@ _GENERIC_TOKENS = {
     "جامعة", "الجامعة", "ايه", "إيه", "ماذا", "هي", "هو", "فين", "ازاي", "كيف", "متى", "التي", "الذي",
 }
 
+# Campus boilerplate words appear across almost every MSA document and carry no topic identity on their own.
+_CAMPUS_BOILERPLATE = {
+    "msa", "university", "campus", "college", "faculty", "faculties", "student", "students",
+    "program", "programs", "programme", "programmes", "degree", "degrees", "egypt", "october",
+    "tell", "info", "information", "does", "have", "has", "there", "please", "want", "know",
+    "need", "get", "take", "give", "offer", "offers", "provide", "provides", "available",
+    "exist", "exists", "any", "much", "many", "used", "kind", "type", "types",
+    "جامعه", "جامع", "جامعي", "جامعيه", "حرم", "طالب", "طلاب", "طلبه", "كليه", "كليات",
+    "قسم", "اقسام", "يوجد", "توجد", "موجود", "موجوده", "فيها", "فيه", "عايز", "اعرف",
+    "معلومات", "كلمني", "قولي", "ممكن", "اريد", "اكتوبر", "مصر", "دراسه", "دراسي", "دراسيه",
+    "تخصص", "تخصصات", "نظام", "شروط", "متاح", "متاحه", "موجودين",
+}
 
-def _llm_confirms_relevance(model: str, question: str, answer: str) -> bool:
-    """Ask the local LLM a one-word YES/NO: does `answer` actually answer `question`?"""
+# Bare polarity/hedging words must never count as grounded factual evidence on their own.
+_POLARITY_AND_FILLER = {
+    "yes", "yeah", "yep", "no", "nope", "not", "true", "false", "none", "never",
+    "typically", "usually", "generally", "often", "probably", "likely", "answer",
+    "نعم", "لا", "ايوه", "اجل", "كلا", "ليس", "ليست", "بالتاكيد", "طبعا",
+    "عاده", "غالبا", "جواب", "اجابه",
+}
+
+# Non-October months (October appears in "6th of October City") must appear in context if claimed.
+_MONTH_TOKENS = {
+    "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "november", "december",
+    "يناير", "فبراير", "مارس", "ابريل", "مايو", "يونيو", "يوليو",
+    "اغسطس", "سبتمبر", "نوفمبر", "ديسمبر",
+}
+
+_POLARITY_START_RE = re.compile(r"^\s*(?:yes|no|نعم|لا|أيوة|ايوه|كلا)\b", re.IGNORECASE)
+
+
+def _stem_token(tok: str) -> str:
+    """Light suffix stemmer for Arabic and English topic matching (avoids conflating verb 'houses' with noun 'housing')."""
+    if not tok or len(tok) < 4:
+        return tok
+    if re.search(r"[\u0621-\u064A]", tok):
+        for suf in ("ات", "ين", "ون", "يه", "ي", "ه"):
+            if tok.endswith(suf) and len(tok) - len(suf) >= 3:
+                return tok[: -len(suf)]
+        return tok
+    if tok.endswith("ies") and len(tok) >= 5:
+        return tok[:-3] + "y"
+    if tok.endswith("s") and not tok.endswith(("ss", "us", "is", "es")) and len(tok) >= 4:
+        return tok[:-1]
+    return tok
+
+
+def _topic_in_ctx(tok: str, ctx_toks: set, ctx_stems: set) -> bool:
+    if tok in ctx_toks:
+        return True
+    stem = _stem_token(tok)
+    return stem in ctx_toks or stem in ctx_stems
+
+
+def _extract_topic_tokens(question: str) -> set:
+    """Distinctive topic words in the student's question (excluding generic campus boilerplate)."""
+    return (
+        {t for t in tokenize_bilingual(question) if len(t) > 2}
+        - _GENERIC_TOKENS
+        - _STOPWORDS
+        - _CAMPUS_BOILERPLATE
+        - _POLARITY_AND_FILLER
+    )
+
+
+def _llm_confirms_relevance(model: str, question: str, answer: str, context_blocks: str = "") -> bool:
+    """Ask the local LLM a strict YES/NO: is `answer` explicitly supported by `context_blocks` and does it answer `question`?"""
     try:
+        user_content = (
+            f"Context:\n{context_blocks[:2200]}\n\nQuestion: {question}\nAnswer: {answer[:400]}\n\n"
+            "Does the Context explicitly support every claim in the Answer and directly answer the Question? "
+            "Reply NO if the Answer guesses Yes/No or adds any fact not explicitly written in the Context."
+            if context_blocks
+            else f"Question: {question}\nAnswer: {answer[:600]}\n\nDoes the answer directly answer the question?"
+        )
         resp = requests.post(
             f"{OLLAMA_URL}/api/chat",
             json={
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": "You are a strict grader. Reply with exactly one word: YES or NO."},
-                    {"role": "user", "content": f"Question: {question}\nAnswer: {answer[:600]}\n\nDoes the answer directly answer the question?"},
+                    {"role": "system", "content": "You are a strict fact-checker. Reply with exactly one word: YES or NO."},
+                    {"role": "user", "content": user_content},
                 ],
                 "stream": False,
                 "keep_alive": "60m",
@@ -260,27 +332,57 @@ def _focus_passage(text: str, question: str, limit: int = 360) -> str:
 def _is_grounded(text: str, question: str, context_blocks: str) -> bool:
     """Anti-hallucination grounding check.
 
-    A small LLM sometimes answers from its own general knowledge (e.g. "Qatar" for a World Cup
-    question). The words the answer ADDS beyond the question (its "new facts") must come from the
-    retrieved MSA text: "France" for "Who won the World Cup?" is in neither and is rejected,
-    "12,000 EGP per semester" is in the fees file and passes. Words are only checked against
-    context in the same script (Arabic/Latin), so an Arabic answer built from English context
-    is not wrongly rejected.
+    Rejects:
+    1. Bare Yes/No or question-echoing answers that cite zero supporting facts from the context
+       (e.g. "نعم." or "No." or "نعم، يوجد سكن جامعي في جامعة MSA." when housing is never mentioned).
+    2. Invented factual tokens (e.g. "Qatar", "February", ungrounded numbers) not present in context.
+    Words are only checked against context in the same script (Arabic/Latin), so an Arabic answer
+    built from English context is not wrongly rejected.
     """
-    ans_toks = {t for t in tokenize_bilingual(text) if len(t) > 2}
+    raw_ans_toks = tokenize_bilingual(text)
+    ans_toks = {t for t in raw_ans_toks if len(t) > 2}
     ctx_toks = set(tokenize_bilingual(context_blocks))
+    ctx_stems = {_stem_token(t) for t in ctx_toks}
     q_all = set(tokenize_bilingual(question))
-    ctx_has_ar = bool(re.search(r"[\u0600-\u06FF]", context_blocks))
+    ctx_has_ar = bool(re.search(r"[\u0621-\u064A]", context_blocks))
     ctx_has_latin = bool(re.search(r"[A-Za-z]", context_blocks))
+    ans_has_ar = bool(re.search(r"[\u0621-\u064A]", text))
+    same_script_ctx = ctx_has_ar if ans_has_ar else ctx_has_latin
+
+    # Reject bare Yes/No or filler-only outputs ("نعم.", "لا.", "Yes.", "No.")
+    meaningful_ans = ans_toks - _STOPWORDS - _POLARITY_AND_FILLER
+    if not meaningful_ans:
+        return False
+
+    # Any newly introduced digit token (year, fee, building number) must exist in context
+    new_numbers = {t for t in raw_ans_toks if t.isdigit() and t not in q_all}
+    if new_numbers and any(n not in ctx_toks for n in new_numbers):
+        return False
 
     def _checkable(tok: str) -> bool:
-        is_ar_tok = bool(re.search(r"[\u0600-\u06FF]", tok))
-        return (ctx_has_ar if is_ar_tok else ctx_has_latin) and tok not in _STOPWORDS
+        is_ar_tok = bool(re.search(r"[\u0621-\u064A]", tok))
+        return (ctx_has_ar if is_ar_tok else ctx_has_latin) and tok not in _STOPWORDS and tok not in _POLARITY_AND_FILLER
 
-    new_facts = {t for t in ans_toks - q_all if _checkable(t)}
-    if not new_facts:
-        return True
-    return len(new_facts & ctx_toks) / len(new_facts) >= 0.5
+    new_facts = {t for t in meaningful_ans - q_all if _checkable(t)}
+    substantive_new = new_facts - _CAMPUS_BOILERPLATE
+
+    # Any month claim or sensitive amenity claim (e.g. "housing", "swimming", "سكن", "سباحة") in the
+    # answer—even if echoed from the question ("نعم، في سكن طلابي...")—must appear in the context.
+    _SENSITIVE_CLAIMS = _MONTH_TOKENS | {
+        "housing", "dorm", "dorms", "dormitory", "dormitories", "hostel", "accommodation",
+        "swimming", "pool", "wifi", "password", "parking", "dean",
+        "سكن", "مبيت", "سباحه", "مسبح", "حمام", "واي", "باسورد", "عميد",
+    }
+    if any(not _topic_in_ctx(m, ctx_toks, ctx_stems) for m in (ans_toks & _SENSITIVE_CLAIMS)):
+        return False
+
+    # If the answer added ZERO substantive facts beyond repeating the question + Yes/No + boilerplate,
+    # it has no supporting evidence from the retrieved guides -> reject.
+    if not substantive_new:
+        return not same_script_ctx
+
+    matched = {t for t in substantive_new if _topic_in_ctx(t, ctx_toks, ctx_stems)}
+    return len(matched) / len(substantive_new) >= 0.40
 
 
 _SENTENCE_END = re.compile(r"[.!?؟\n](?=\s)")
@@ -318,14 +420,16 @@ def _stream_checked_sentences(
     relevance_checked = False
     sentence_only = False  # set while waiting for a full first sentence (see below)
     q_toks = {t for t in tokenize_bilingual(question) if len(t) > 2} - _GENERIC_TOKENS
-    # Fast path: if most of the question's meaningful words are in the retrieved MSA text
-    # ("documents required admission"), the question is clearly covered by the guides and
-    # the first clause can be spoken at once (each piece is still grounding-checked).
-    # Measured on 23 questions: every off-topic one stayed below this bar ("capital France",
-    # "World Cup", "president Egypt"), so those still get the full relevance check.
-    q_content = {t.strip("?؟!.,،") for t in q_toks} - _STOPWORDS - {""}
-    ctx_set = {t.strip("?؟!.,،") for t in tokenize_bilingual(context_blocks)}
-    if len(q_content) >= 2 and len(q_content & ctx_set) / len(q_content) >= 0.67:
+    topic_toks = _extract_topic_tokens(question)
+    ctx_set = set(tokenize_bilingual(context_blocks))
+    ctx_stems = {_stem_token(t) for t in ctx_set}
+    topic_cov = (
+        len({t for t in topic_toks if _topic_in_ctx(t, ctx_set, ctx_stems)}) / len(topic_toks)
+        if topic_toks
+        else 0.0
+    )
+    # Fast path only when ALL distinctive topic words are grounded in the retrieved MSA text.
+    if len(topic_toks) >= 2 and topic_cov >= 0.99:
         relevance_checked = True
 
     def _release(piece: str, is_last: bool) -> str:
@@ -334,19 +438,24 @@ def _stream_checked_sentences(
         piece = piece.strip()
         if not piece:
             return "ok"
-        if is_ar_q and not re.search(r"[\u0600-\u06FF]", piece):
+        if is_ar_q and not re.search(r"[\u0621-\u064A]", piece):
             return "reject"
         if not _is_grounded(piece, question, context_blocks):
             return "reject"
-        if not relevance_checked:
+        needs_entailment = (
+            not relevance_checked
+            or (topic_cov < 1.0 and bool(_POLARITY_START_RE.match(piece)))
+        )
+        if needs_entailment:
             a_toks = {t for t in tokenize_bilingual(piece) if len(t) > 2}
             low_overlap = bool(q_toks and a_toks and len(q_toks & a_toks) / len(q_toks) < 0.34)
-            if low_overlap:
+            uncertain_topic = bool(topic_toks and topic_cov < 1.0)
+            if low_overlap or uncertain_topic or bool(_POLARITY_START_RE.match(piece)):
                 # Judge relevance on a whole sentence, never on half a clause.
                 if not is_last and not _SENTENCE_END.search(piece + " ") and len(piece.split()) < 14:
                     sentence_only = True
                     return "wait"
-                if not _llm_confirms_relevance(model, question, piece):
+                if not _llm_confirms_relevance(model, question, piece, context_blocks=context_blocks):
                     return "reject"
             relevance_checked = True
             sentence_only = False
@@ -629,9 +738,10 @@ class EdgeRAGEngine:
                     }
                 )
 
-        # Hybrid rerank: combine ChromaDB cosine similarity + exact bilingual token overlap + Q&A preference
-        # Also inject top exact lexical matches (crucial for Arabic queries when using English-heavy nomic-embed-text)
-        q_tokens = set(tokenize_bilingual(question))
+        # Hybrid rerank: combine ChromaDB cosine similarity + distinctive bilingual token overlap + Q&A preference
+        # Filter out stopwords & generic campus words so Arabic filler ("إيه", "في", "جامعة") never outranks real topics.
+        raw_q_tokens = set(tokenize_bilingual(question))
+        q_tokens = _extract_topic_tokens(question) or (raw_q_tokens - _STOPWORDS - _GENERIC_TOKENS) or raw_q_tokens
         seen_keys = {(r["kind"], r["id"]) for r in results}
         if q_tokens:
             lex_candidates: List[Tuple[float, Dict[str, Any]]] = []
@@ -639,7 +749,8 @@ class EdgeRAGEngine:
                 if ("qa", qa["id"]) in seen_keys:
                     continue
                 toks = set(tokenize_bilingual(f"{qa.get('question', '')} {qa.get('answer', '')}"))
-                ov = len(q_tokens & toks) / len(q_tokens)
+                stems = {_stem_token(t) for t in toks}
+                ov = len({t for t in q_tokens if _topic_in_ctx(t, toks, stems)}) / len(q_tokens)
                 if ov >= 0.35:
                     lex_candidates.append(
                         (
@@ -660,7 +771,8 @@ class EdgeRAGEngine:
                 if ("chunk", chk["id"]) in seen_keys:
                     continue
                 toks = set(tokenize_bilingual(f"{chk.get('heading', '')} {chk.get('text', '')}"))
-                ov = len(q_tokens & toks) / len(q_tokens)
+                stems = {_stem_token(t) for t in toks}
+                ov = len({t for t in q_tokens if _topic_in_ctx(t, toks, stems)}) / len(q_tokens)
                 if ov >= 0.35:
                     lex_candidates.append(
                         (
@@ -683,7 +795,12 @@ class EdgeRAGEngine:
 
         for item in results:
             item_tokens = set(tokenize_bilingual(f"{item['title']} {item['display_text']}"))
-            overlap = (len(q_tokens & item_tokens) / max(1, len(q_tokens))) if q_tokens else 0.0
+            item_stems = {_stem_token(t) for t in item_tokens}
+            overlap = (
+                len({t for t in q_tokens if _topic_in_ctx(t, item_tokens, item_stems)}) / max(1, len(q_tokens))
+                if q_tokens
+                else 0.0
+            )
             qa_boost = 0.06 if item["kind"] == "qa" else 0.0
             combined = min(0.99, item["vector_similarity"] * 0.72 + overlap * 0.28 + qa_boost)
             item["token_overlap"] = round(overlap, 3)
@@ -697,7 +814,7 @@ class EdgeRAGEngine:
         question: str,
         retrieved: List[Dict[str, Any]],
         use_ollama: bool = False,
-        ollama_model: str = "phi3:mini",
+        ollama_model: str = "",
         on_piece: Optional[Callable[[str], None]] = None,
     ) -> Tuple[str, str]:
         """Generate context-aware answer from retrieved vector chunks via Ollama LLM or grounded synthesis."""
@@ -719,32 +836,39 @@ class EdgeRAGEngine:
             for i, item in enumerate(retrieved, start=1)
         )
 
-        # Coverage gate: if almost none of the question's key words (3+ of them) appear in the
-        # retrieved MSA text, the guides do not cover it ("who won the world cup" heard as noisy
-        # Arabic). Measured: real campus questions had >= 33 % coverage, off-topic ones < 20 %.
-        q_key = {t.strip("?؟!.,،") for t in tokenize_bilingual(question) if len(t) > 2} - _GENERIC_TOKENS - _STOPWORDS - {""}
-        ctx_key = {t.strip("?؟!.,،") for t in tokenize_bilingual(context_blocks)}
-        if len(q_key) >= 3 and len(q_key & ctx_key) / len(q_key) < 0.2:
-            return "NOT_IN_RECORDS", "not_found"
+        # Topic-word coverage gate: reject questions whose distinctive topic words never appear in
+        # the retrieved MSA guides (e.g. "student housing", "dorms", "swimming pool", "WiFi password",
+        # "spring semester start"), even when generic campus words ("MSA", "students") overlap.
+        ctx_key = set(tokenize_bilingual(context_blocks))
+        ctx_stems = {_stem_token(t) for t in ctx_key}
+        q_is_ar = bool(re.search(r"[\u0621-\u064A]", question))
+        ctx_has_same_script = bool(re.search(r"[\u0621-\u064A]", context_blocks)) if q_is_ar else bool(re.search(r"[A-Za-z]", context_blocks))
+        topic_toks = _extract_topic_tokens(question)
+        topic_cov = 1.0
+        if topic_toks and ctx_has_same_script:
+            matched_topics = {t for t in topic_toks if _topic_in_ctx(t, ctx_key, ctx_stems)}
+            topic_cov = len(matched_topics) / len(topic_toks)
+            if len(matched_topics) == 0 or (len(topic_toks) >= 2 and topic_cov < 0.34):
+                return "NOT_IN_RECORDS", "not_found"
 
         # Try local Ollama LLM generation via /api/chat (proper instruct chat template)
         if use_ollama:
-            is_ar_q = bool(re.search(r"[\u0600-\u06FF]", question))
+            is_ar_q = q_is_ar
             # Prefer multilingual qwen2.5 for Arabic queries when no specific model was forced
             preferred_llm = "qwen2.5" if (is_ar_q and not ollama_model) else ollama_model
             resolved_model = resolve_ollama_model(preferred_llm, is_embed=False)
             if resolved_model:
                 system_msg = (
                     "أنت المساعد الجامعي الذكي لجامعة MSA في مدينة 6 أكتوبر. أجب باللغة العربية فقط في جملة إلى ثلاث جمل كاملة ومفيدة بدقة اعتماداً حصراً على السياق المسترجع أدناه، "
-                    "ولا تستخدم أي معلومات عامة من خارج السياق. "
-                    "إذا كان السؤال عن موضوع غير موجود في السياق (مثل الرياضة أو الأخبار أو دول أخرى أو معلومات عامة)، "
+                    "ولا تستخدم أي معلومات عامة من خارج السياق، ولا تخمّن إجابة بنعم أو لا إلا إذا كانت مذكورة صراحةً في السياق. "
+                    "إذا كان السؤال عن موضوع غير مذكور صراحةً في السياق (مثل السكن الجامعي أو حمام السباحة أو باسورد الواي فاي أو أسماء العمداء أو مواعيد بداية الترم أو الرياضة أو الأخبار)، "
                     "أو لم يحتوِ السياق على الإجابة، أجب بالكلمة التالية فقط: NOT_IN_RECORDS"
                     if is_ar_q
                     else "You are the offline MSA University Campus Assistant in 6th of October City, Egypt. "
-                    "Answer in English in one to three complete, helpful sentences (or a short list), using only facts from the Retrieved Context below. "
-                    "If any part of the context answers the question, give that answer (lists are fine). "
-                    "If the question is about something the context does not cover at all (for example sports, world news, "
-                    "other countries or general trivia), reply ONLY with the exact token: NOT_IN_RECORDS"
+                    "Answer in English in one to three complete, helpful sentences (or a short list), using ONLY facts explicitly stated in the Retrieved Context below. "
+                    "Never guess Yes or No, and never invent dates, names, or facilities that are not explicitly written in the Retrieved Context. "
+                    "If the question asks about anything not explicitly answered in the context (such as student housing/dorms, swimming pool, Wi-Fi password, dean names, semester start dates, sports, or general trivia), "
+                    "reply ONLY with the exact token: NOT_IN_RECORDS"
                 )
                 user_msg = (
                     f"السياق المسترجع:\n{context_blocks}\n\nسؤال الطالب: {question}\nالإجابة:"
@@ -780,32 +904,38 @@ class EdgeRAGEngine:
                             re.IGNORECASE,
                         ):
                             return "NOT_IN_RECORDS", "not_found"
-                        # Grounding check (anti-hallucination): the answer's words must come from the
-                        # retrieved faculty text. A small LLM sometimes answers from its own general
-                        # knowledge (e.g. "Qatar" for a World Cup question) - that is rejected here.
-                        # Rule: the words the answer ADDS beyond the question (the "new facts") must
-                        # come from the retrieved MSA text. "France" for "Who won the World Cup?" is in
-                        # neither, so it is rejected; "12,000 EGP per semester" is in the fees file.
-                        # Words are only checked against context in the same script (Arabic/Latin), so
-                        # an Arabic answer built from English context is not wrongly rejected.
                         ans_toks = {t for t in tokenize_bilingual(text) if len(t) > 2}
                         if not _is_grounded(text, question, context_blocks):
+                            # If the small LLM mangled a number/detail on a direct same-language Q&A match
+                            # (e.g. converting "50 acres" into an invented square-meter figure), return the
+                            # verified official Q&A text directly instead of losing a real guide answer.
+                            if (
+                                top_item.get("kind") == "qa"
+                                and top_conf >= 0.85
+                                and topic_cov >= 0.67
+                                and (top_item.get("language") == ("ar" if is_ar_q else "en"))
+                            ):
+                                return top_item["display_text"], "chromadb_vector_rag"
                             return "NOT_IN_RECORDS", "not_found"
-                        # Relevance check: if the answer shares no meaningful word with the question,
-                        # the model may have just recited unrelated faculty facts. Ask it a quick
-                        # YES/NO "does this answer the question?" (only costs time in that case).
+                        # Context-grounded entailment check when topic coverage is partial, answer starts
+                        # with Yes/No, or question/answer lexical overlap is low.
                         q_toks = {t for t in tokenize_bilingual(question) if len(t) > 2} - _GENERIC_TOKENS
-                        # (when streaming, this was already checked on the first sentence)
-                        if on_piece is None and q_toks and ans_toks and len(q_toks & ans_toks) / len(q_toks) < 0.34:
-                            if not _llm_confirms_relevance(resolved_model, question, text):
-                                return "NOT_IN_RECORDS", "not_found"
-                        has_ar_out = bool(re.search(r"[\u0600-\u06FF]", text))
+                        if on_piece is None:
+                            low_overlap = bool(q_toks and ans_toks and len(q_toks & ans_toks) / len(q_toks) < 0.34)
+                            if low_overlap or (topic_toks and topic_cov < 1.0) or bool(_POLARITY_START_RE.match(text)):
+                                if not _llm_confirms_relevance(resolved_model, question, text, context_blocks=context_blocks):
+                                    return "NOT_IN_RECORDS", "not_found"
+                        has_ar_out = bool(re.search(r"[\u0621-\u064A]", text))
                         if text and (is_ar_q == has_ar_out or (not is_ar_q and not has_ar_out)):
                             return text, f"chromadb_rag+ollama:{resolved_model}"
+                        return "NOT_IN_RECORDS", "not_found"
                 except Exception:
                     pass
 
         # Grounded extractive RAG synthesis directly from top ChromaDB chunks
+        # When Ollama is unavailable, require strong topic coverage so unrelated chunks are never dumped.
+        if topic_toks and ctx_has_same_script and topic_cov < 0.5:
+            return "NOT_IN_RECORDS", "not_found"
         primary = retrieved[0]["display_text"]
         answer = primary
         if len(retrieved) > 1:

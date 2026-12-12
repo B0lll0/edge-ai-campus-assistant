@@ -3,6 +3,17 @@
 
 ![Edge AI Avatar System Architecture](./assets/architecture_banner.png)
 
+## 📦 Two Editions Included (Standard vs. Quantized & ESP32-Ready)
+
+| Edition | Folder | Port | STT / TTS Stack | Live RAM | Verified Accuracy |
+|---|---|---|---|---:|---|
+| **Standard (Non-Quantized)** | [`University-Agent/`](./University-Agent) | `5050` | OpenBLAS Whisper `small-q8_0` · 24 kHz Damien Black Egyptian AR (284 clips) · Male Ryan EN | ~`1.0 GB` (XTTS on-demand) | **90/90 Q&A (100%)** · **24/24 STT (100%)** · **284/284 TTS** |
+| **Quantized + ESP32-S3 Ready** | [`Quantized-Edge-AI-Campus/`](./Quantized-Edge-AI-Campus) | `5051` | OpenBLAS Whisper `small-q5_1` + lazy `tiny-q5_1` · 16 kHz Damien Black AR (284 clips, 60 s XTTS auto-unload) · INT8 Piper Ryan EN (`17.8 MB`) · ESP32 ADPCM (`6×` smaller) & chunked PCM endpoints | **`852–970 MB`** (**-79% to -82% RAM**) | **90/90 Q&A (100%)** · **24/24 STT (100%)** · **284/284 TTS** · **`1.10 s` avg** |
+
+- **Before vs. After Word Report:** [`Quantized-Edge-AI-Campus/Jarvis_Before_After_Quantization_Report.docx`](./Quantized-Edge-AI-Campus/Jarvis_Before_After_Quantization_Report.docx)
+- **Quantization Summary:** [`Quantized-Edge-AI-Campus/QUANTIZATION_REPORT.md`](./Quantized-Edge-AI-Campus/QUANTIZATION_REPORT.md)
+- **Full Bilingual Evaluation Report:** [`University-Agent/tests/EDGE_AI_EVAL_REPORT.md`](./University-Agent/tests/EDGE_AI_EVAL_REPORT.md)
+
 ## 🚀 Download & Run Locally (New Users)
 
 ### What you need

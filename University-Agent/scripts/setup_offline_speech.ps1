@@ -8,14 +8,14 @@ $root = Split-Path $PSScriptRoot -Parent
 $dl = Join-Path $root '_downloads'
 New-Item -ItemType Directory -Force $dl, "$root\tools\whisper", "$root\tools\models", "$root\tools\voices" | Out-Null
 
-Write-Host '[1/4] Whisper.cpp (speech-to-text engine, CPU build)'
+Write-Host '[1/4] Whisper.cpp (speech-to-text engine, OpenBLAS accelerated CPU build)'
 if (-not (Get-ChildItem "$root\tools\whisper" -Recurse -Filter 'whisper-server.exe' -ErrorAction SilentlyContinue)) {
-  Invoke-WebRequest 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile "$dl\whisper-bin-x64.zip"
-  Expand-Archive "$dl\whisper-bin-x64.zip" "$root\tools\whisper" -Force
+  Invoke-WebRequest 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-blas-bin-x64.zip' -OutFile "$dl\whisper-blas-bin-x64.zip"
+  Expand-Archive "$dl\whisper-blas-bin-x64.zip" "$root\tools\whisper" -Force
 }
 
-Write-Host '[2/4] Whisper models: base (142 MB, English), tiny (75 MB, wake word), small-q5_1 (190 MB, Arabic)'
-foreach ($m in 'ggml-base.bin', 'ggml-tiny.bin', 'ggml-small-q5_1.bin') {
+Write-Host '[2/4] Whisper models: base (142 MB, English), tiny (75 MB, wake word), small-q8_0 (252 MB, lossless 8-bit Arabic)'
+foreach ($m in 'ggml-base.bin', 'ggml-tiny.bin', 'ggml-small-q8_0.bin') {
   if (-not (Test-Path "$root\tools\models\$m")) {
     Write-Host "      downloading $m"
     Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$m" -OutFile "$root\tools\models\$m.part"
@@ -29,8 +29,8 @@ if (-not (Test-Path "$root\tools\piper\piper.exe")) {
   Expand-Archive "$dl\piper_windows_amd64.zip" "$root\tools" -Force
 }
 
-Write-Host '[4/4] Piper voices: Arabic (ar_JO kareem) + English (en_US lessac)'
-foreach ($v in 'ar/ar_JO/kareem/medium/ar_JO-kareem-medium', 'en/en_US/lessac/medium/en_US-lessac-medium') {
+Write-Host '[4/4] Piper English voice (en_US ryan, male; Egyptian Arabic uses Nile-XTTS Damien Black)'
+foreach ($v in 'en/en_US/ryan/medium/en_US-ryan-medium') {
   $n = Split-Path $v -Leaf
   foreach ($ext in '.onnx', '.onnx.json') {
     if (-not (Test-Path "$root\tools\voices\$n$ext")) {

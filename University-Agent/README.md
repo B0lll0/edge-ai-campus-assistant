@@ -69,7 +69,7 @@ Settings, all optional, are passed as environment variables:
 
 | | Result |
 |---|---|
-| First voice under 2 s | **80 / 86**: all 67 English questions, 13 of 19 Arabic |
+| First voice under 2 s | **84 / 86**: all 67 English questions, 17 of 19 Arabic |
 | Median time to first voice | 0.9 s |
 | Speech-to-text | ~0.45 s English (Whisper base), ~1.2-1.9 s Arabic (Whisper small q5_1, CPU) |
 | Prepared answers / room locator / RAG search | ~0.15-0.25 s |
@@ -77,6 +77,18 @@ Settings, all optional, are passed as environment variables:
 | First Piper piece | ~0.01 s (cached at start-up) to ~0.4 s |
 
 The Arabic questions that miss 2 s are limited by CPU speech-to-text. A CUDA build of Whisper.cpp would remove most of that time.
+
+## Arabic voice (recorded Egyptian voice + Piper)
+
+Fixed Arabic answers play in a human-sounding **Egyptian Arabic** voice: prepared answers, places, wings, faculties, tuition fees and the "not in my records" reply. They are recorded once with [Nile-XTTS](https://huggingface.co/KickItLikeShika/NileTTS-XTTS) (Egyptian fine-tune of XTTS-v2, Apache-2.0), using the built-in XTTS-v2 speaker "Damien Black" (`speakers_xtts.pth`, Coqui Public Model License: non-commercial use). The clips are in `data/voice_ar/`, and `backend/tts_engine.py` plays them instantly. Anything else in Arabic, such as LLM answers and room numbers, is spoken live by Piper (`ar_JO-kareem`).
+
+To re-record after changing the answers (needs the 5.6 GB model in `tools/nile_xtts/` and a separate Python environment with PyTorch and `coqui-tts`, `transformers<5`):
+
+```powershell
+.venv\Scripts\python.exe -B scripts\list_arabic_speech.py                                  # 1. list the pieces to say
+tools\xtts-venv\Scripts\python.exe -B scripts\render_arabic_voice.py --speaker "Damien Black"   # 2. record (CPU, resumable)
+tools\xtts-venv\Scripts\python.exe -B scripts\render_arabic_voice.py --samples                  # audition 6 voices
+```
 
 ## Raspberry Pi 4/5
 
